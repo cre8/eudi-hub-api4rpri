@@ -1,0 +1,29 @@
+{
+  "name": "eudi-hub-monitor",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Crawler and viewer for the EUDI Hub transparency register of wallet relying parties",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "crawl": "node scripts/crawl.ts",
+    "build:data": "node scripts/build-data.ts",
+    "dev": "npm run build:data && vite",
+    "typecheck": "tsc --noEmit",
+    "build": "npm run build:data && npm run typecheck && vite build",
+    "preview": "vite preview",
+    "test": "node --test \"src/**/*.test.ts\"",
+    "deploy": "npm run build && wrangler deploy"
+  },
+  "dependencies": {
+    "minisearch": "^7.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "wrangler": "^4.176.1"
+  }
+}
