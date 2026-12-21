@@ -113,7 +113,7 @@ export function credentialPage(a: Analytics, id: string): Html {
             { head: [L('Credential', 'Nachweis'), L('Intended uses', 'Beabsichtigte Verwendungen')], rows: others.map((x) => [x.label, x.n]) },
           )}
         </div>
-        <section>
+        <section class="card">
           <h2>${L('Purposes', 'Zwecke')}</h2>
           <p class="muted">${L(
             'Grouped by keyword. A purpose that fits several groups is shown in each.',

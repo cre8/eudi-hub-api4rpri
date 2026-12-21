@@ -28,16 +28,27 @@ function detail(a: Analytics, e: RegisterEvent): string {
   return e.detail;
 }
 
+/** What an event is about, for its colour and tag. */
+function eventGroup(kind: EventKind): { tone: string; tag: string } {
+  if (kind === 'certificate-revoked') return { tone: 'var(--tone-gone)', tag: L('Certificate', 'Zertifikat') };
+  if (kind.endsWith('-removed')) return { tone: 'var(--tone-gone)', tag: L('Removed', 'Entfernt') };
+  if (kind.startsWith('use-')) return { tone: kind === 'use-registered' ? 'var(--tone-new)' : 'var(--tone-neutral)', tag: L('Use', 'Verwendung') };
+  if (kind.startsWith('attestation-')) return { tone: 'var(--tone-issue)', tag: L('Attestation', 'Nachweis') };
+  return { tone: kind === 'rp-status' ? 'var(--tone-neutral)' : 'var(--tone-party)', tag: L('Party', 'Beteiligter') };
+}
+
 export function eventList(a: Analytics, events: RegisterEvent[]): Html {
   if (events.length === 0) return html`<p class="empty">${L('No changes.', 'Keine Änderungen.')}</p>`;
-  return html`<ol class="events">${events.map(
-    (e) => html`<li>
+  return html`<ol class="events">${events.map((e) => {
+    const g = eventGroup(e.kind);
+    const d = detail(a, e);
+    return html`<li style="--c:${g.tone}">
       <time datetime="${e.at}">${date(e.at)}</time>
-      <span class="event-kind">${eventLabel(e.kind)}</span>
-      <a href="${rpHref(e.rpId)}">${e.rpName}</a>
-      <span class="muted">${detail(a, e)}</span>
-    </li>`,
-  )}</ol>`;
+      <span class="event-dot" aria-hidden="true"></span>
+      <div class="event-body"><a href="${rpHref(e.rpId)}">${e.rpName}</a> · <span class="event-kind">${eventLabel(e.kind)}</span>${d ? html`<span class="event-detail">${d}</span>` : ''}</div>
+      <span class="tag" aria-hidden="true">${g.tag}</span>
+    </li>`;
+  })}</ol>`;
 }
 
 export function changesPage(a: Analytics, kind?: string): Html {

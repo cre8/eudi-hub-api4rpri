@@ -171,7 +171,7 @@ export function fieldPage(a: Analytics, key: string): Html {
         rows: also.map((x) => [a.claimLabel(x.key), x.count, pct(x.share)]),
       },
     )}
-    <section>
+    <section class="card">
       <h2>${L(`Intended uses asking for ${path}`, `Beabsichtigte Verwendungen, die ${path} anfragen`)}</h2>
       <div class="uses">${uses.map((u) => useCard(a, u.rp, u.use, { showRp: true, highlight: key }))}</div>
     </section>

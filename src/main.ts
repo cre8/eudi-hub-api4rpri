@@ -1,3 +1,5 @@
+import '@fontsource-variable/geist';
+import '@fontsource-variable/geist-mono';
 import './style.css';
 import { Analytics } from './lib/analytics.ts';
 import type { Register } from './lib/types.ts';
@@ -11,7 +13,7 @@ import { qualityPage } from './pages/quality.ts';
 import { rpPage } from './pages/rp.ts';
 import { bindSearch, searchPage } from './pages/search.ts';
 import { installTooltip } from './ui/charts.ts';
-import { type Html, L, LH, date, html, preferredLang, setPreferredLang } from './ui/dom.ts';
+import { type Html, L, LH, date, html, preferredLang, route, setPreferredLang } from './ui/dom.ts';
 
 const API = 'https://api.eudi-hub.gov.de/transparency/v1/wallet-relying-parties';
 const DOCS = 'https://eudi-hub.gov.de/api/docs';
@@ -96,7 +98,8 @@ function renderChrome(a: Analytics, section: string): void {
   )}`.toString();
 
   document.querySelector('.skip-link')!.textContent = L('Skip to content', 'Zum Inhalt springen');
-  document.querySelector('.brand span')!.textContent = L('transparency viewer', 'Transparenz-Ansicht');
+  document.querySelector('.unofficial')!.textContent = L('unofficial', 'inoffiziell');
+  document.querySelector('#sync')!.textContent = L(`Synced ${date(a.register.syncedAt)}`, `Stand ${date(a.register.syncedAt)}`);
 
   const api = html`<a href="${API}" target="_blank" rel="noopener noreferrer">${L('EUDI Hub transparency API', 'Transparenz-API des EUDI Hub')}</a>`;
   const docs = html`<a href="${DOCS}" target="_blank" rel="noopener noreferrer">${L('API documentation', 'API-Dokumentation')}</a>`;
@@ -114,7 +117,7 @@ function render(a: Analytics): void {
   a.lang = preferredLang();
   const { html: content, section, title } = page(a);
   main.innerHTML = content.toString();
-  document.title = `${title} · ${L('EUDI Hub transparency viewer', 'EUDI Hub Transparenz-Ansicht')}`;
+  document.title = `${title} · EUDI Hub Monitor`;
   renderChrome(a, section);
 
   bindSearch();
@@ -162,6 +165,23 @@ async function start(): Promise<void> {
         e.preventDefault();
         document.querySelector(anchor.getAttribute('href')!)?.scrollIntoView({ behavior: 'smooth' });
       }
+    });
+    main.addEventListener('submit', (e) => {
+      const form = (e.target as HTMLElement).closest<HTMLFormElement>('form[data-go]');
+      if (!form) return;
+      e.preventDefault();
+      const q = String(new FormData(form).get('q') ?? '').trim();
+      location.hash = route('search', { q });
+    });
+    // "/" jumps to the search field, as on most search-heavy sites.
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
+      const t = e.target as HTMLElement;
+      if (t.closest('input, textarea, select, [contenteditable]')) return;
+      e.preventDefault();
+      const field = main.querySelector<HTMLInputElement>('input[type="search"]');
+      if (field) field.focus();
+      else location.hash = route('search');
     });
     window.addEventListener('hashchange', () => render(a));
     render(a);

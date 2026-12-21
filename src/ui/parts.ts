@@ -76,8 +76,9 @@ export function useCard(a: Analytics, rp: RelyingParty, use: IntendedUse, opts: 
   </article>`;
 }
 
-export function pageHeader(title: string, intro?: string | Html): Html {
-  return html`<header class="page-head"><h1 tabindex="-1">${title}</h1>${intro ? html`<p class="lead">${intro}</p>` : ''}</header>`;
+/** The page's head band: title, an optional intro, and extra markup such as badges below. */
+export function pageHeader(title: string, intro?: string | Html, extra?: Html): Html {
+  return html`<header class="page-head"><h1 tabindex="-1">${title}</h1>${intro ? html`<p class="lead">${intro}</p>` : ''}${extra ?? ''}</header>`;
 }
 
 export function notFound(what: string): Html {

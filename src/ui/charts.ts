@@ -1,7 +1,7 @@
 /**
- * Small chart set drawn as HTML and SVG, following the dataviz method: one series in
- * slot 1, sequential blue for magnitude, thin marks with 4px rounded data-ends,
- * hairline grid, a tooltip on every mark and a table view behind every chart.
+ * Small chart set drawn as HTML and SVG: one series, neutral marks with a single highlight
+ * in the EUDI Hub's petrol or mint, a sequential petrol ramp for magnitude, hairline grid,
+ * a tooltip on every mark and a table view behind every chart.
  */
 import { type Html, L, fmt, html, pct, raw } from './dom.ts';
 
@@ -34,19 +34,21 @@ export function dataTable(t: TableView): Html {
   </table></div>`;
 }
 
-/** Horizontal bars, ranked by the caller. One series, so no legend. */
+/** Ranked rows: label and value on a line, a thin bar below. The largest value is highlighted. */
 export function hbar(bars: Bar[], opts: { max?: number; format?: (n: number) => string } = {}): Html {
   if (bars.length === 0) return html`<p class="empty">${L('Nothing to show.', 'Keine Daten.')}</p>`;
   const max = opts.max ?? Math.max(...bars.map((b) => b.value), 1);
   const f = opts.format ?? fmt;
+  const top = Math.max(...bars.map((b) => b.value));
   return html`<ul class="hbar">${bars.map((b) => {
     const width = max > 0 ? (b.value / max) * 100 : 0;
     const tip = b.tip ?? `${b.label}: ${f(b.value)}${b.note ? ` ${b.note}` : ''}`;
-    const inner = html`<span class="hbar-label" title="${b.label}">${b.label}</span>
-      <span class="hbar-track"><span class="hbar-bar" style="--w:${width.toFixed(2)}%"></span><span class="hbar-value">${f(b.value)}</span></span>`;
+    const lead = top > 0 && b.value === top ? ' hbar-lead' : '';
+    const inner = html`<span class="hbar-top"><span class="hbar-label" title="${b.label}">${b.label}</span><span class="hbar-value">${f(b.value)}</span></span>
+      <span class="hbar-track"><span class="hbar-bar" style="--w:${width.toFixed(2)}%"></span></span>`;
     return b.href
-      ? html`<li><a class="hbar-row" href="${b.href}" data-tip="${tip}" aria-label="${tip}">${inner}</a></li>`
-      : html`<li class="hbar-row" tabindex="0" data-tip="${tip}" aria-label="${tip}">${inner}</li>`;
+      ? html`<li><a class="hbar-row${lead}" href="${b.href}" data-tip="${tip}" aria-label="${tip}">${inner}</a></li>`
+      : html`<li><div class="hbar-row${lead}" tabindex="0" data-tip="${tip}" aria-label="${tip}">${inner}</div></li>`;
   })}</ul>`;
 }
 
@@ -57,16 +59,16 @@ function niceMax(v: number): number {
   return Math.ceil(v / step) * step;
 }
 
-/** Vertical columns along an ordered axis (time or a count). */
-export function columns(bars: Bar[], opts: { height?: number; every?: number } = {}): Html {
+/** Vertical columns along an ordered axis (time or a count). `highlight` marks one column and prints its value. */
+export function columns(bars: Bar[], opts: { height?: number; every?: number; highlight?: number } = {}): Html {
   if (bars.length === 0) return html`<p class="empty">${L('Nothing to show.', 'Keine Daten.')}</p>`;
-  const W = 720;
+  const W = 1120;
   const H = opts.height ?? 220;
-  const pad = { l: 36, r: 8, t: 12, b: 28 };
+  const pad = { l: 36, r: 8, t: 20, b: 28 };
   const max = niceMax(Math.max(...bars.map((b) => b.value)));
   const ticks = max <= 5 ? max : 4;
   const band = (W - pad.l - pad.r) / bars.length;
-  const bw = Math.min(24, band - 2);
+  const bw = Math.min(56, Math.max(2, band * 0.72));
   const y = (v: number) => pad.t + (H - pad.t - pad.b) * (1 - v / max);
   const every = opts.every ?? Math.max(1, Math.ceil(bars.length / 12));
   let svg = '';
@@ -83,10 +85,12 @@ export function columns(bars: Bar[], opts: { height?: number; every?: number } =
     const tip = b.tip ?? `${b.label}: ${fmt(b.value)}`;
     const attrs = `class="col-hit" data-tip="${escAttr(tip)}" tabindex="0" role="img" aria-label="${escAttr(tip)}"`;
     svg += `<g ${attrs}><rect class="hit" x="${pad.l + band * i}" y="${pad.t}" width="${band}" height="${H - pad.t - pad.b}"/>`;
+    const hi = i === opts.highlight;
     if (h > 0) {
-      svg += `<path class="col" d="M${x},${y(0)} V${top + r} Q${x},${top} ${x + r},${top} H${x + bw - r} Q${x + bw},${top} ${x + bw},${top + r} V${y(0)} Z"/>`;
+      svg += `<path class="col${hi ? ' hi' : ''}" d="M${x},${y(0)} V${top + r} Q${x},${top} ${x + r},${top} H${x + bw - r} Q${x + bw},${top} ${x + bw},${top + r} V${y(0)} Z"/>`;
     }
     svg += '</g>';
+    if (hi) svg += `<text class="hi-label" x="${x + bw / 2}" y="${top - 6}" text-anchor="middle" aria-hidden="true">${fmt(b.value)}</text>`;
     if (i % every === 0) {
       svg += `<text class="tick" x="${x + bw / 2}" y="${H - 8}" text-anchor="middle">${escAttr(b.label)}</text>`;
     }
@@ -98,7 +102,8 @@ function escAttr(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-const RAMP = ['#cce3fd', '#9dc8f7', '#6aabf1', '#338ced', '#2370cd', '#1757ac', '#0e3d7e'];
+/** EUDI Hub petrol, light to dark. */
+const RAMP = ['#c3f2ff', '#70e1ff', '#06bee1', '#0495b1', '#02768d', '#015465', '#00303b'];
 
 /** Sequential cell colour for a share between 0 and 1; 0 stays empty. */
 export function rampColor(share: number): string | null {
@@ -129,11 +134,40 @@ export function heatmap(m: Matrix, opts: { legend: string; diagonal?: boolean } 
   ${opts.legend ? html`<div class="ramp-legend" aria-hidden="true"><span>${opts.legend}</span><span>${pct(0)}</span>${RAMP.map((c) => html`<i style="background:${c}"></i>`)}<span>${pct(1)}</span></div>` : ''}`;
 }
 
-export function statTiles(tiles: { label: string; value: number | string; note?: string; href?: string }[]): Html {
+export interface SplitPart {
+  label: string;
+  value: number;
+  /** A CSS colour, normally one of the --tone-* variables. */
+  color: string;
+}
+
+export interface Tile {
+  label: string;
+  value: number | string;
+  note?: string;
+  href?: string;
+  /** A short change next to the value, e.g. "+22 in 7 days". */
+  delta?: string;
+  /** Parts of the value, drawn as one proportional bar with a legend. Makes the tile wide. */
+  split?: SplitPart[];
+}
+
+/** Key figures in one ruled strip. */
+export function statTiles(tiles: Tile[]): Html {
   return html`<div class="tiles">${tiles.map((t) => {
-    const body = html`<span class="tile-label">${t.label}</span><span class="tile-value">${typeof t.value === 'number' ? fmt(t.value) : t.value}</span>${t.note ? html`<span class="tile-note">${t.note}</span>` : ''}`;
-    return t.href ? html`<a class="tile" href="${t.href}">${body}</a>` : html`<div class="tile">${body}</div>`;
+    const body = html`<span class="tile-label">${t.label}</span>
+      <span class="tile-value">${typeof t.value === 'number' ? fmt(t.value) : t.value}${t.delta ? html`<span class="tile-delta">${t.delta}</span>` : ''}</span>
+      ${t.split ? splitBar(t.split) : ''}
+      ${t.note ? html`<span class="tile-note">${t.note}</span>` : ''}`;
+    const cls = `tile${t.split ? ' tile-wide' : ''}`;
+    return t.href ? html`<a class="${cls}" href="${t.href}">${body}</a>` : html`<div class="${cls}">${body}</div>`;
   })}</div>`;
+}
+
+function splitBar(parts: SplitPart[]): Html {
+  const shown = parts.filter((p) => p.value > 0);
+  return html`<span class="split" aria-hidden="true">${shown.map((p) => html`<i style="--n:${p.value};--c:${p.color}"></i>`)}</span>
+    <ul class="legend">${parts.map((p) => html`<li style="--c:${p.color}">${p.label}<b>${fmt(p.value)}</b></li>`)}</ul>`;
 }
 
 /** One tooltip for the whole page, fed by data-tip on hover and keyboard focus. */

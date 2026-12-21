@@ -1,4 +1,4 @@
-# EUDI Hub transparency viewer
+# EUDI Hub Monitor
 
 Crawls the [EUDI Hub transparency API](https://api.eudi-hub.gov.de/transparency/v1/wallet-relying-parties)
 every night, keeps every crawl, and serves a static site to search the register and see what it says

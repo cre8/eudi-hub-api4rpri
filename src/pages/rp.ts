@@ -14,14 +14,17 @@ export function rpPage(a: Analytics, id: string): Html {
   const revoked = certs.filter((c) => c.revokedAt).length;
 
   return html`
-    ${pageHeader(rp.name, pick(rp.description) || undefined)}
-    <p class="badges">
+    ${pageHeader(
+      rp.name,
+      pick(rp.description) || undefined,
+      html`<p class="badges">
       <span class="badge">${roleLabel(rolesOf(rp))}</span>
       <span class="badge">${rp.isPublic ? L('Public sector', 'Öffentliche Stelle') : L('Private', 'Privat')}</span>
       <span class="badge">${rp.country}</span>
       <span class="badge">${L('Status', 'Status')}: ${statusLabel(rp.status)}</span>
       ${rp.entitlements.map((e) => html`<span class="badge" title="${L('ETSI TS 119 475 entitlement', 'Berechtigung nach ETSI TS 119 475')}">${e.replace(/_/g, ' ')}</span>`)}
-    </p>
+    </p>`,
+    )}
     ${otherLang ? html`<details><summary>${L('Description in German', 'Beschreibung auf Englisch')}</summary><p>${otherLang}</p></details>` : ''}
     <div class="grid-2">
       <section class="card">
@@ -47,7 +50,7 @@ export function rpPage(a: Analytics, id: string): Html {
           : html`<p class="muted">${L('None given', 'Keine angegeben')}</p>`}
       </section>
     </div>
-    <section>
+    <section class="card">
       <h2>${L('Intended uses', 'Beabsichtigte Verwendungen')} <span class="count">${rp.uses.length}</span></h2>
       ${rp.uses.length === 0
         ? html`<p class="muted">${L(
@@ -66,7 +69,7 @@ export function rpPage(a: Analytics, id: string): Html {
               return html`<div>${useCard(a, rp, u)}${note ? html`<p class="muted small">${note}</p>` : ''}</div>`;
             })}</div>`}
     </section>
-    <section>
+    <section class="card">
       <h2>${L('Provided attestations', 'Ausgestellte Nachweise')} <span class="count">${rp.provides.length}</span></h2>
       ${rp.provides.length === 0
         ? html`<p class="muted">${L('Declares no attestation it issues.', 'Gibt keinen Nachweis an, den er ausstellt.')}</p>`
@@ -80,7 +83,7 @@ export function rpPage(a: Analytics, id: string): Html {
             ]),
           })}
     </section>
-    <section>
+    <section class="card">
       <h2>${L('Certificates', 'Zertifikate')} <span class="count">${certs.length}</span></h2>
       <p class="muted">${L(`${fmt(valid)} valid, ${fmt(revoked)} revoked.`, `${fmt(valid)} gültig, ${fmt(revoked)} widerrufen.`)}</p>
       ${certs.length

@@ -1,8 +1,8 @@
 import { type Analytics, rolesOf, weekOf, weeksBetween } from '../lib/analytics.ts';
 import { CATEGORIES, OTHER_CATEGORY } from '../lib/categories.ts';
 import { columns, figure, hbar, statTiles } from '../ui/charts.ts';
-import { type Html, L, LH, date, fmt, html, route, shortDate } from '../ui/dom.ts';
-import { catLabel, familyHref, pageHeader } from '../ui/parts.ts';
+import { type Html, L, LH, date, fmt, html, pct, route, shortDate } from '../ui/dom.ts';
+import { catLabel, familyHref } from '../ui/parts.ts';
 import { eventList } from './changes.ts';
 
 const API = 'https://api.eudi-hub.gov.de/transparency/v1/wallet-relying-parties';
@@ -29,23 +29,67 @@ export function overviewPage(a: Analytics): Html {
       tip: L(`Week of ${date(w)}: ${fmt(value)} intended uses registered`, `Woche ab ${date(w)}: ${fmt(value)} beabsichtigte Verwendungen registriert`),
     };
   });
+  const busiest = perWeek.reduce((best, b, i) => (b.value > (perWeek[best]?.value ?? -1) ? i : best), 0);
+  const weekAgo = new Date(Date.parse(a.register.syncedAt) - 7 * 864e5).toISOString();
+  const lastSevenDays = created.filter((c) => c > weekAgo).length;
+  const topFamily = families[0];
+  const publicCount = a.rps.filter((r) => r.isPublic).length;
   const apiLink = html`<a href="${API}" target="_blank" rel="noopener noreferrer">${L('public transparency API', 'öffentlichen Transparenz-API')}</a>`;
+  const count = html`<em>${fmt(verifiers)}</em>`;
 
   return html`
-    ${pageHeader(
-      L('EUDI Hub transparency register', 'Transparenzregister des EUDI Hub'),
-      LH(
-        html`Who is registered to request or issue credentials for the German EUDI Wallet, what they ask for and why. Read from the ${apiLink}, register state of ${date(a.register.syncedAt)}. The API lists the live register only, never the sandbox. Purposes are declared by the organisations and not verified by the registrar; the public sector flag is derived from the legal form stored in ELSTER and may be wrong for now.`,
-        html`Wer für die deutsche EUDI-Wallet registriert ist, um Nachweise anzufragen oder auszustellen, was angefragt wird und wozu. Gelesen aus der ${apiLink}, Registerstand ${date(a.register.syncedAt)}. Die API zeigt nur das Live-Register, nie die Sandbox. Die Zwecke geben die Organisationen selbst an, die Registrierungsstelle prüft sie nicht; die Angabe „öffentliche Stelle“ wird aus der in ELSTER hinterlegten Rechtsform abgeleitet und kann vorerst falsch sein.`,
-      ),
-    )}
+    <header class="page-head hero">
+      <div>
+        <p class="eyebrow">${L('Transparency register · German EUDI Wallet · live register', 'Transparenzregister · Deutsche EUDI-Wallet · Live-Register')}</p>
+        <h1 tabindex="-1">${LH(html`${count} organisations are registered to ask wallets for data.`, html`${count} Organisationen sind registriert, um Daten aus Wallets anzufragen.`)}</h1>
+      </div>
+      <div>
+        <p class="lead">${LH(
+          html`Who is registered to request or issue credentials, what they ask for and why. Read nightly from the ${apiLink}, register state of ${date(a.register.syncedAt)}. Purposes are declared by the organisations and not verified by the registrar; the public sector flag comes from the legal form stored in ELSTER and may be wrong for now.`,
+          html`Wer registriert ist, um Nachweise anzufragen oder auszustellen, was angefragt wird und wozu. Nächtlich gelesen aus der ${apiLink}, Registerstand ${date(a.register.syncedAt)}. Die Zwecke geben die Organisationen selbst an, die Registrierungsstelle prüft sie nicht; die Angabe „öffentliche Stelle“ stammt aus der in ELSTER hinterlegten Rechtsform und kann vorerst falsch sein.`,
+        )}</p>
+        <form class="hero-search" role="search" data-go>
+          <label class="visually-hidden" for="hero-q">${L('Search the register', 'Register durchsuchen')}</label>
+          <input id="hero-q" type="search" name="q" placeholder="${L('Search organisations, credentials, fields…', 'Organisationen, Nachweise, Felder suchen …')}" autocomplete="off" enterkeyhint="search">
+          <kbd aria-hidden="true">/</kbd>
+        </form>
+      </div>
+    </header>
     ${statTiles([
-      { label: L('Registered relying parties', 'Registrierte vertrauende Beteiligte'), value: a.rps.length, note: L(`${fmt(a.rps.filter((r) => r.isPublic).length)} public sector bodies`, `davon ${fmt(a.rps.filter((r) => r.isPublic).length)} öffentliche Stellen`), href: route('search') },
-      { label: L('Request credentials', 'Fragen Nachweise an'), value: verifiers, note: L(`${fmt(roles.both)} of them also issue`, `${fmt(roles.both)} davon stellen auch aus`), href: route('search', { role: 'verifier' }) },
-      { label: L('Issue attestations', 'Stellen Nachweise aus'), value: issuers, href: route('search', { role: 'issuer' }) },
-      { label: L('Nothing declared yet', 'Noch nichts angegeben'), value: roles.none, href: route('search', { role: 'none' }) },
-      { label: L('Intended uses', 'Beabsichtigte Verwendungen'), value: a.uses.length, note: L('purposes with the credentials they ask for', 'Zwecke mit den angefragten Nachweisen'), href: route('fields') },
-      { label: L('Credential kinds', 'Arten von Nachweisen'), value: a.families.size, href: route('credentials') },
+      {
+        label: L('Relying parties by role', 'Vertrauende Beteiligte nach Rolle'),
+        value: a.rps.length,
+        split: [
+          { label: L('Request only', 'Fragen nur an'), value: roles.verifier, color: 'var(--accent)' },
+          { label: L('Request and issue', 'Fragen an und stellen aus'), value: roles.both, color: 'var(--tone-party)' },
+          { label: L('Issue only', 'Stellen nur aus'), value: roles.issuer, color: 'var(--tone-issue)' },
+          { label: L('Nothing declared yet', 'Noch nichts angegeben'), value: roles.none, color: 'var(--column)' },
+        ],
+      },
+      {
+        label: L('Public sector bodies', 'Öffentliche Stellen'),
+        value: publicCount,
+        note: L(`${pct(publicCount / Math.max(1, a.rps.length))} of all parties`, `${pct(publicCount / Math.max(1, a.rps.length))} aller Beteiligten`),
+        href: route('search', { sector: 'public' }),
+      },
+      {
+        label: L('Intended uses', 'Beabsichtigte Verwendungen'),
+        value: a.uses.length,
+        delta: lastSevenDays > 0 ? L(`+${fmt(lastSevenDays)} in 7 days`, `+${fmt(lastSevenDays)} in 7 Tagen`) : undefined,
+        note: L('purposes with the credentials they ask for', 'Zwecke mit den angefragten Nachweisen'),
+        href: route('fields'),
+      },
+      {
+        label: L('Credential kinds', 'Arten von Nachweisen'),
+        value: a.families.size,
+        note: topFamily
+          ? L(
+              `${a.familyLabel(topFamily.family.id)} is asked for by ${fmt(topFamily.requestedBy.size)} of ${fmt(verifiers)}`,
+              `${a.familyLabel(topFamily.family.id)} fragen ${fmt(topFamily.requestedBy.size)} von ${fmt(verifiers)} an`,
+            )
+          : undefined,
+        href: route('credentials'),
+      },
     ])}
     <div class="grid-2">
       ${figure(
@@ -87,12 +131,12 @@ export function overviewPage(a: Analytics): Html {
     ${figure(
       L('Intended uses registered per week', 'Registrierte beabsichtigte Verwendungen je Woche'),
       L('By the creation date the register gives each intended use', 'Nach dem Erstellungsdatum, das das Register je Verwendung angibt'),
-      columns(perWeek),
+      columns(perWeek, { highlight: busiest }),
       { head: [L('Week of', 'Woche ab'), L('Intended uses', 'Beabsichtigte Verwendungen')], rows: perWeek.map((b, i) => [date(weeks[i]), b.value]) },
     )}
     <section class="card">
       <h2>${L('Latest activity', 'Letzte Aktivitäten')}</h2>
       ${eventList(a, a.register.events.slice(0, 12))}
-      <p><a href="${route('changes')}">${L('All changes', 'Alle Änderungen')}</a></p>
+      <p class="more-link"><a href="${route('changes')}">${L(`All ${fmt(a.register.events.length)} changes`, `Alle ${fmt(a.register.events.length)} Änderungen`)} →</a></p>
     </section>`;
 }
