@@ -44,7 +44,7 @@ They sort; they do not judge.
 
 The site runs at <https://monitor.eudi-wallet.dev> as a Cloudflare Worker that serves only the
 static files in `dist/` (`wrangler.jsonc`); it runs no code of its own. `public/_headers` sets the
-security headers and caching.
+security headers; caching is left to Cloudflare's default, so browsers revalidate.
 
 `.github/workflows/crawl-and-deploy.yml` crawls at 00:00 UTC, commits a new snapshot when the register
 changed, then builds and deploys with `wrangler deploy`. A push to `main` deploys without crawling.

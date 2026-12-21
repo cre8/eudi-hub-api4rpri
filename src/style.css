@@ -53,6 +53,7 @@ body {
 
 a {
   color: var(--link);
+  -webkit-tap-highlight-color: transparent;
 }
 
 a:focus-visible,
