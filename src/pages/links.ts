@@ -1,13 +1,15 @@
 import type { Analytics } from '../lib/analytics.ts';
 import { dataTable, figure, heatmap } from '../ui/charts.ts';
-import { type Html, fmt, html, pct, route } from '../ui/dom.ts';
+import { type Html, L, fmt, html, pct, route } from '../ui/dom.ts';
 import { claimHref, familyHref, pageHeader } from '../ui/parts.ts';
+import { familySelect } from './fields.ts';
 
 export function linksPage(a: Analytics, familyParam?: string): Html {
   const families = a.familiesByDemand().filter((f) => f.uses > 0);
   const family = familyParam && a.families.has(familyParam) ? familyParam : 'pid';
   const claims = a.claimStats(family).slice(0, 16);
   const usesWith = (k: string) => a.usesOfClaim(k).length;
+  const fl = (id: string) => a.familyLabel(id);
 
   // All pairs of fields of the family, by how many intended uses ask for both.
   const all = a.claimStats(family);
@@ -19,33 +21,48 @@ export function linksPage(a: Analytics, familyParam?: string): Html {
     }
   }
   pairs.sort((p, q) => q.n - p.n);
+  const legend = L('Share of the row', 'Anteil der Zeile');
 
   return html`
-    ${pageHeader('Links', 'What is asked for together. "Together" means named in the same intended use: the register has no way to say whether a wallet must present all of them or one of them.')}
+    ${pageHeader(
+      L('Links', 'Zusammenhänge'),
+      L(
+        'What is asked for together. "Together" means named in the same intended use: the register has no way to say whether a wallet must present all of them or one of them.',
+        'Was zusammen angefragt wird. „Zusammen“ heißt: in derselben beabsichtigten Verwendung genannt. Das Register kann nicht ausdrücken, ob eine Wallet alle oder nur einen davon vorlegen muss.',
+      ),
+    )}
     ${figure(
-      'Credentials in the same intended use',
-      'Row: intended uses asking for this credential. Cell: share of them that also name the column credential.',
+      L('Credentials in the same intended use', 'Nachweise in derselben beabsichtigten Verwendung'),
+      L(
+        'Row: intended uses asking for this credential. Cell: share of them that also name the column credential.',
+        'Zeile: beabsichtigte Verwendungen mit diesem Nachweis. Zelle: Anteil davon, der auch den Nachweis der Spalte nennt.',
+      ),
       heatmap(
         {
-          rows: families.map((f) => ({ label: f.family.label, href: familyHref(f.family.id) })),
-          cols: families.map((f) => ({ label: f.family.label, href: familyHref(f.family.id) })),
+          rows: families.map((f) => ({ label: fl(f.family.id), href: familyHref(f.family.id) })),
+          cols: families.map((f) => ({ label: fl(f.family.id), href: familyHref(f.family.id) })),
           share: (r, c) => a.together(families[r]!.family.id, families[c]!.family.id, 'family') / families[r]!.uses,
           tip: (r, c) => {
             const n = a.together(families[r]!.family.id, families[c]!.family.id, 'family');
-            return `${fmt(n)} of ${fmt(families[r]!.uses)} intended uses with ${families[r]!.family.label} also name ${families[c]!.family.label}`;
+            const row = fl(families[r]!.family.id);
+            const col = fl(families[c]!.family.id);
+            return L(
+              `${fmt(n)} of ${fmt(families[r]!.uses)} intended uses with ${row} also name ${col}`,
+              `${fmt(n)} von ${fmt(families[r]!.uses)} beabsichtigten Verwendungen mit „${row}“ nennen auch „${col}“`,
+            );
           },
         },
-        { legend: 'Share of the row', diagonal: false },
+        { legend, diagonal: false },
       ),
     )}
     <section class="card">
-      <div class="section-head"><h2>Fields asked for together</h2>
-        <form class="inline-form" data-nav="links"><label class="filter"><span>Credential</span><select name="family">${families.map(
-          (f) => html`<option value="${f.family.id}"${f.family.id === family ? html` selected` : ''}>${f.family.label}</option>`,
-        )}</select></label></form></div>
-      <p class="sub">Row: intended uses asking for this field. Cell: share of them that also ask for the column field. Read a row as "those asking for X also asked for Y".</p>
+      <div class="section-head"><h2>${L('Fields asked for together', 'Zusammen angefragte Felder')}</h2>${familySelect(a, family, 'links')}</div>
+      <p class="sub">${L(
+        'Row: intended uses asking for this field. Cell: share of them that also ask for the column field. Read a row as "those asking for X also asked for Y".',
+        'Zeile: beabsichtigte Verwendungen mit diesem Feld. Zelle: Anteil davon, der auch das Feld der Spalte anfragt. Eine Zeile liest sich als „wer X anfragt, fragt auch Y an“.',
+      )}</p>
       ${claims.length < 2
-        ? html`<p class="empty">Fewer than two fields, nothing to compare.</p>`
+        ? html`<p class="empty">${L('Fewer than two fields, nothing to compare.', 'Weniger als zwei Felder, nichts zu vergleichen.')}</p>`
         : heatmap(
             {
               rows: claims.map((c) => ({ label: c.path, href: claimHref(c.key) })),
@@ -54,14 +71,23 @@ export function linksPage(a: Analytics, familyParam?: string): Html {
               tip: (r, c) => {
                 const n = a.together(claims[r]!.key, claims[c]!.key, 'claim');
                 const base = usesWith(claims[r]!.key);
-                return `${fmt(n)} of ${fmt(base)} intended uses with ${claims[r]!.path} also ask for ${claims[c]!.path} (${pct(n / base)})`;
+                return L(
+                  `${fmt(n)} of ${fmt(base)} intended uses with ${claims[r]!.path} also ask for ${claims[c]!.path} (${pct(n / base)})`,
+                  `${fmt(n)} von ${fmt(base)} beabsichtigten Verwendungen mit ${claims[r]!.path} fragen auch ${claims[c]!.path} an (${pct(n / base)})`,
+                );
               },
             },
-            { legend: 'Share of the row', diagonal: false },
+            { legend, diagonal: false },
           )}
-      <h3>Most frequent pairs</h3>
+      <h3>${L('Most frequent pairs', 'Häufigste Paare')}</h3>
       ${dataTable({
-        head: ['Field', 'Together with', 'Intended uses with both', 'Of those with the first', 'Of those with the second'],
+        head: [
+          L('Field', 'Feld'),
+          L('Together with', 'Zusammen mit'),
+          L('Intended uses with both', 'Verwendungen mit beiden'),
+          L('Of those with the first', 'Anteil am ersten'),
+          L('Of those with the second', 'Anteil am zweiten'),
+        ],
         rows: pairs.slice(0, 20).map((p) => [
           html`<a href="${claimHref(p.x)}">${a.claimLabel(p.x)}</a>`,
           html`<a href="${claimHref(p.y)}">${a.claimLabel(p.y)}</a>`,
@@ -70,6 +96,6 @@ export function linksPage(a: Analytics, familyParam?: string): Html {
           pct(p.n / p.ofY),
         ]),
       })}
-      <p><a href="${route('fields', { family })}">Field details</a></p>
+      <p><a href="${route('fields', { family })}">${L('Field details', 'Details zu den Feldern')}</a></p>
     </section>`;
 }

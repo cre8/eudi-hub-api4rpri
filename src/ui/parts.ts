@@ -1,7 +1,7 @@
-import type { Analytics } from '../lib/analytics.ts';
+import { ROLE_LABELS, type rolesOf, type Analytics } from '../lib/analytics.ts';
 import { categoryLabel } from '../lib/categories.ts';
 import type { IntendedUse, RelyingParty } from '../lib/types.ts';
-import { type Html, date, extLink, html, pick, route } from './dom.ts';
+import { type Html, L, date, extLink, html, pick, preferredLang, route } from './dom.ts';
 
 export const rpHref = (id: string) => route(`rp/${encodeURIComponent(id)}`);
 export const familyHref = (id: string) => route(`credential/${encodeURIComponent(id)}`);
@@ -11,6 +11,34 @@ export function rpLink(rp: RelyingParty): Html {
   return html`<a href="${rpHref(rp.id)}">${rp.name}</a>`;
 }
 
+export function roleLabel(role: ReturnType<typeof rolesOf>): string {
+  return ROLE_LABELS[role][preferredLang()];
+}
+
+export function catLabel(id: string): string {
+  return categoryLabel(id, preferredLang());
+}
+
+const STATUS: Record<string, [string, string]> = {
+  valid: ['valid', 'gültig'],
+  revoked: ['revoked', 'widerrufen'],
+  expired: ['expired', 'abgelaufen'],
+  active: ['active', 'aktiv'],
+  suspended: ['suspended', 'ausgesetzt'],
+};
+
+/** A status word from the register, translated when it is a known one. */
+export function statusLabel(status: string): string {
+  const s = STATUS[status];
+  return s ? L(s[0], s[1]) : status;
+}
+
+export function certKindLabel(kind: string): string {
+  if (kind === 'registration_certificate') return L('Registration certificate', 'Registrierungszertifikat');
+  if (kind === 'access_certificate') return L('Access certificate', 'Zugangszertifikat');
+  return kind.replace(/_/g, ' ');
+}
+
 export function claimChips(a: Analytics, keys: Iterable<string>, highlight?: string): Html {
   return html`<ul class="chips">${[...keys].map(
     (k) => html`<li><a class="chip${k === highlight ? ' chip-on' : ''}" href="${claimHref(k)}">${a.claimLabel(k)}</a></li>`,
@@ -18,7 +46,7 @@ export function claimChips(a: Analytics, keys: Iterable<string>, highlight?: str
 }
 
 export function categoryChips(ids: string[]): Html {
-  return html`<ul class="chips">${ids.map((id) => html`<li><a class="chip chip-quiet" href="${route('search', { category: id })}">${categoryLabel(id)}</a></li>`)}</ul>`;
+  return html`<ul class="chips">${ids.map((id) => html`<li><a class="chip chip-quiet" href="${route('search', { category: id })}">${catLabel(id)}</a></li>`)}</ul>`;
 }
 
 const FORMAT_LABELS: Record<string, string> = { 'dc+sd-jwt': 'SD-JWT VC', mso_mdoc: 'mdoc' };
@@ -30,17 +58,21 @@ export function useCard(a: Analytics, rp: RelyingParty, use: IntendedUse, opts: 
   return html`<article class="use">
     <header>
       ${opts.showRp ? html`<h4>${rpLink(rp)}</h4>` : ''}
-      <p class="purpose">${purpose || html`<em>No purpose text</em>`}</p>
+      <p class="purpose">${purpose || html`<em>${L('No purpose text', 'Kein Zwecktext')}</em>`}</p>
     </header>
     ${categoryChips(use.categories)}
     ${use.credentials.map(
       (c) => html`<div class="cred">
         <div class="cred-head"><a href="${familyHref(c.family)}">${a.familyLabel(c.family)}</a>
           <span class="muted">${formatLabel(c.format)} · <code>${c.type}</code></span></div>
-        ${c.claims.length > 0 ? claimChips(a, c.claims.map((cl) => cl.key), opts.highlight) : html`<p class="muted">No fields listed</p>`}
+        ${c.claims.length > 0 ? claimChips(a, c.claims.map((cl) => cl.key), opts.highlight) : html`<p class="muted">${L('No fields listed', 'Keine Felder angegeben')}</p>`}
       </div>`,
     )}
-    <footer class="muted">Registered ${date(use.createdAt)} · ${use.status}${use.privacyPolicy ? html` · ${extLink(use.privacyPolicy, 'Privacy policy')}` : ' · no privacy policy'}</footer>
+    <footer class="muted">${L('Registered', 'Registriert am')} ${date(use.createdAt)} · ${statusLabel(use.status)}${
+      use.privacyPolicy
+        ? html` · ${extLink(use.privacyPolicy, L('Privacy policy', 'Datenschutzerklärung'))}`
+        : ` · ${L('no privacy policy', 'keine Datenschutzerklärung')}`
+    }</footer>
   </article>`;
 }
 
@@ -49,5 +81,5 @@ export function pageHeader(title: string, intro?: string | Html): Html {
 }
 
 export function notFound(what: string): Html {
-  return html`${pageHeader('Not found')}<p>${what} is not in the current register. <a href="#/">Back to the overview</a></p>`;
+  return html`${pageHeader(L('Not found', 'Nicht gefunden'))}<p>${what} ${L('is not in the current register.', 'ist nicht im aktuellen Register.')} <a href="#/">${L('Back to the overview', 'Zurück zur Übersicht')}</a></p>`;
 }

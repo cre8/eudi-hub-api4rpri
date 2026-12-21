@@ -3,7 +3,7 @@
  * slot 1, sequential blue for magnitude, thin marks with 4px rounded data-ends,
  * hairline grid, a tooltip on every mark and a table view behind every chart.
  */
-import { type Html, fmt, html, raw } from './dom.ts';
+import { type Html, L, fmt, html, pct, raw } from './dom.ts';
 
 export interface Bar {
   label: string;
@@ -23,7 +23,7 @@ export function figure(title: string, subtitle: string | null, chart: Html, tabl
   return html`<figure class="card chart">
     <figcaption><h3>${title}</h3>${subtitle ? html`<p class="sub">${subtitle}</p>` : ''}</figcaption>
     ${chart}
-    ${table ? html`<details class="table-view"><summary>Show as table</summary>${dataTable(table)}</details>` : ''}
+    ${table ? html`<details class="table-view"><summary>${L('Show as table', 'Als Tabelle anzeigen')}</summary>${dataTable(table)}</details>` : ''}
   </figure>`;
 }
 
@@ -36,7 +36,7 @@ export function dataTable(t: TableView): Html {
 
 /** Horizontal bars, ranked by the caller. One series, so no legend. */
 export function hbar(bars: Bar[], opts: { max?: number; format?: (n: number) => string } = {}): Html {
-  if (bars.length === 0) return html`<p class="empty">Nothing to show.</p>`;
+  if (bars.length === 0) return html`<p class="empty">${L('Nothing to show.', 'Keine Daten.')}</p>`;
   const max = opts.max ?? Math.max(...bars.map((b) => b.value), 1);
   const f = opts.format ?? fmt;
   return html`<ul class="hbar">${bars.map((b) => {
@@ -59,7 +59,7 @@ function niceMax(v: number): number {
 
 /** Vertical columns along an ordered axis (time or a count). */
 export function columns(bars: Bar[], opts: { height?: number; every?: number } = {}): Html {
-  if (bars.length === 0) return html`<p class="empty">Nothing to show.</p>`;
+  if (bars.length === 0) return html`<p class="empty">${L('Nothing to show.', 'Keine Daten.')}</p>`;
   const W = 720;
   const H = opts.height ?? 220;
   const pad = { l: 36, r: 8, t: 12, b: 28 };
@@ -91,7 +91,7 @@ export function columns(bars: Bar[], opts: { height?: number; every?: number } =
       svg += `<text class="tick" x="${x + bw / 2}" y="${H - 8}" text-anchor="middle">${escAttr(b.label)}</text>`;
     }
   });
-  return html`<svg class="columns" viewBox="0 0 ${W} ${H}" role="group">${raw(svg)}</svg>`;
+  return html`<div class="columns-wrap"><svg class="columns" viewBox="0 0 ${W} ${H}" role="group">${raw(svg)}</svg></div>`;
 }
 
 function escAttr(s: string): string {
@@ -126,7 +126,7 @@ export function heatmap(m: Matrix, opts: { legend: string; diagonal?: boolean } 
       return html`<td class="cell" tabindex="${color ? 0 : -1}" data-tip="${tip}" aria-label="${tip}"${raw(color ? ` style="--c:${color}"` : '')}></td>`;
     })}</tr>`)}</tbody>
   </table></div>
-  ${opts.legend ? html`<div class="ramp-legend" aria-hidden="true"><span>${opts.legend}</span><span>0%</span>${RAMP.map((c) => html`<i style="background:${c}"></i>`)}<span>100%</span></div>` : ''}`;
+  ${opts.legend ? html`<div class="ramp-legend" aria-hidden="true"><span>${opts.legend}</span><span>${pct(0)}</span>${RAMP.map((c) => html`<i style="background:${c}"></i>`)}<span>${pct(1)}</span></div>` : ''}`;
 }
 
 export function statTiles(tiles: { label: string; value: number | string; note?: string; href?: string }[]): Html {

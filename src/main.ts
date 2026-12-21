@@ -11,21 +11,25 @@ import { qualityPage } from './pages/quality.ts';
 import { rpPage } from './pages/rp.ts';
 import { bindSearch, searchPage } from './pages/search.ts';
 import { installTooltip } from './ui/charts.ts';
-import { type Html, date, html, preferredLang, setPreferredLang } from './ui/dom.ts';
+import { type Html, L, LH, date, html, preferredLang, setPreferredLang } from './ui/dom.ts';
 
-const NAV: [string, string][] = [
-  ['', 'Overview'],
-  ['search', 'Search'],
-  ['credentials', 'Credentials'],
-  ['fields', 'Fields'],
-  ['links', 'Links'],
-  ['ecosystem', 'Ecosystem'],
-  ['changes', 'Changes'],
-  ['quality', 'Data quality'],
-];
+const API = 'https://api.eudi-hub.gov.de/transparency/v1/wallet-relying-parties';
+const DOCS = 'https://eudi-hub.gov.de/api/docs';
+
+const nav = () =>
+  [
+    ['', L('Overview', 'Übersicht')],
+    ['search', L('Search', 'Suche')],
+    ['credentials', L('Credentials', 'Nachweise')],
+    ['fields', L('Fields', 'Felder')],
+    ['links', L('Links', 'Zusammenhänge')],
+    ['ecosystem', L('Ecosystem', 'Ökosystem')],
+    ['changes', L('Changes', 'Änderungen')],
+    ['quality', L('Data quality', 'Datenqualität')],
+  ] as const;
 
 const main = document.querySelector<HTMLElement>('#main')!;
-const nav = document.querySelector<HTMLElement>('#nav')!;
+const navEl = document.querySelector<HTMLElement>('#nav')!;
 const footer = document.querySelector<HTMLElement>('#footer')!;
 
 function parseHash(): { path: string[]; params: Record<string, string> } {
@@ -41,43 +45,77 @@ function page(a: Analytics): { html: Html; section: string; title: string } {
   const [section = '', id = ''] = path;
   switch (section) {
     case '':
-      return { html: overviewPage(a), section, title: 'Overview' };
+      return { html: overviewPage(a), section, title: L('Overview', 'Übersicht') };
     case 'search':
-      return { html: searchPage(a, params), section, title: 'Search' };
+      return { html: searchPage(a, params), section, title: L('Search', 'Suche') };
     case 'rp':
-      return { html: rpPage(a, id), section: 'search', title: a.rp(id)?.name ?? 'Not found' };
+      return { html: rpPage(a, id), section: 'search', title: a.rp(id)?.name ?? L('Not found', 'Nicht gefunden') };
     case 'credentials':
-      return { html: credentialsPage(a), section, title: 'Credentials' };
+      return { html: credentialsPage(a), section, title: L('Credentials', 'Nachweise') };
     case 'credential':
       return { html: credentialPage(a, id), section: 'credentials', title: a.familyLabel(id) };
     case 'fields':
-      return { html: fieldsPage(a, params.family), section, title: 'Fields' };
+      return { html: fieldsPage(a, params.family), section, title: L('Fields', 'Felder') };
     case 'field':
       return { html: fieldPage(a, id), section: 'fields', title: a.claimLabel(id) };
     case 'links':
-      return { html: linksPage(a, params.family), section, title: 'Links' };
+      return { html: linksPage(a, params.family), section, title: L('Links', 'Zusammenhänge') };
     case 'ecosystem':
-      return { html: ecosystemPage(a), section, title: 'Ecosystem' };
+      return { html: ecosystemPage(a), section, title: L('Ecosystem', 'Ökosystem') };
     case 'changes':
-      return { html: changesPage(a, params.kind), section, title: 'Changes' };
+      return { html: changesPage(a, params.kind), section, title: L('Changes', 'Änderungen') };
     case 'quality':
-      return { html: qualityPage(a), section, title: 'Data quality' };
+      return { html: qualityPage(a), section, title: L('Data quality', 'Datenqualität') };
     default:
-      return { html: html`<h1>Not found</h1><p><a href="#/">Back to the overview</a></p>`, section: '', title: 'Not found' };
+      return {
+        html: html`<h1 tabindex="-1">${L('Not found', 'Nicht gefunden')}</h1><p><a href="#/">${L('Back to the overview', 'Zurück zur Übersicht')}</a></p>`,
+        section: '',
+        title: L('Not found', 'Nicht gefunden'),
+      };
   }
 }
 
 let lastPath = '';
+
+/** Interface parts outside <main>: navigation, language switch, footer, skip link. */
+function renderChrome(a: Analytics, section: string): void {
+  const lang = preferredLang();
+  document.documentElement.lang = lang;
+  navEl.setAttribute('aria-label', L('Sections', 'Bereiche'));
+  navEl.innerHTML = html`<ul>${nav().map(
+    ([href, label]) => html`<li><a href="#/${href}"${href === section ? html` aria-current="page"` : ''}>${label}</a></li>`,
+  )}</ul>`.toString();
+  // On phones the navigation scrolls sideways: keep the current section in view.
+  const current = navEl.querySelector<HTMLElement>('[aria-current]');
+  if (current) navEl.scrollLeft = Math.max(0, current.offsetLeft - navEl.clientWidth / 2 + current.offsetWidth / 2);
+
+  const toggle = document.querySelector<HTMLElement>('#lang')!;
+  toggle.setAttribute('aria-label', L('Language', 'Sprache'));
+  toggle.innerHTML = html`${(['en', 'de'] as const).map(
+    (l) => html`<button type="button" data-lang="${l}" lang="${l}" aria-pressed="${String(l === lang)}" aria-label="${l === 'en' ? 'English' : 'Deutsch'}">${l.toUpperCase()}</button>`,
+  )}`.toString();
+
+  document.querySelector('.skip-link')!.textContent = L('Skip to content', 'Zum Inhalt springen');
+  document.querySelector('.brand span')!.textContent = L('transparency viewer', 'Transparenz-Ansicht');
+
+  const api = html`<a href="${API}" target="_blank" rel="noopener noreferrer">${L('EUDI Hub transparency API', 'Transparenz-API des EUDI Hub')}</a>`;
+  const docs = html`<a href="${DOCS}" target="_blank" rel="noopener noreferrer">${L('API documentation', 'API-Dokumentation')}</a>`;
+  footer.innerHTML = LH(
+    html`Register state ${date(a.register.syncedAt)} · crawled nightly since ${date(a.register.snapshots[0])} · source: ${api} (live register, not the sandbox; ${docs}). Not an official EUDI Hub service.`,
+    html`Registerstand ${date(a.register.syncedAt)} · nächtlich abgerufen seit ${date(a.register.snapshots[0])} · Quelle: ${api} (Live-Register, nicht die Sandbox; ${docs}). Kein offizieller Dienst des EUDI Hub.`,
+  ).toString();
+}
 
 function render(a: Analytics): void {
   const active = document.activeElement as HTMLInputElement | null;
   const focusName = active?.closest('#search-form') ? active.name : null;
   const caret = focusName === 'q' ? active!.selectionStart : null;
 
+  a.lang = preferredLang();
   const { html: content, section, title } = page(a);
   main.innerHTML = content.toString();
-  document.title = `${title} · EUDI Hub transparency viewer`;
-  nav.innerHTML = html`<ul>${NAV.map(([href, label]) => html`<li><a href="#/${href}"${href === section ? html` aria-current="page"` : ''}>${label}</a></li>`)}</ul>`.toString();
+  document.title = `${title} · ${L('EUDI Hub transparency viewer', 'EUDI Hub Transparenz-Ansicht')}`;
+  renderChrome(a, section);
 
   bindSearch();
   for (const form of main.querySelectorAll<HTMLFormElement>('form[data-nav]')) {
@@ -99,47 +137,36 @@ function render(a: Analytics): void {
   lastPath = path;
 }
 
-function renderLangToggle(a: Analytics): void {
-  const toggle = document.querySelector<HTMLElement>('#lang')!;
-  const lang = preferredLang();
-  toggle.innerHTML = html`<span class="visually-hidden">Language of purposes and descriptions</span>${(['en', 'de'] as const).map(
-    (l) => html`<button type="button" data-lang="${l}" aria-pressed="${l === lang}">${l.toUpperCase()}</button>`,
-  )}`.toString();
-  toggle.onclick = (e) => {
-    const l = (e.target as HTMLElement).closest<HTMLElement>('[data-lang]')?.dataset.lang;
-    if (l === 'en' || l === 'de') {
-      setPreferredLang(l);
-      renderLangToggle(a);
-      render(a);
-    }
-  };
-}
-
 async function start(): Promise<void> {
+  document.documentElement.lang = preferredLang();
   try {
     const res = await fetch(`${import.meta.env.BASE_URL}data/register.json`);
     if (!res.ok) throw new Error(`register.json answered ${res.status}`);
     const a = new Analytics((await res.json()) as Register);
-    footer.innerHTML = html`Register state ${date(a.register.syncedAt)} · crawled nightly since ${date(a.register.snapshots[0])} ·
-      source: <a href="https://api.eudi-hub.gov.de/transparency/v1/wallet-relying-parties" target="_blank" rel="noopener noreferrer">EUDI Hub transparency API</a> (live register, not the sandbox; <a href="https://eudi-hub.gov.de/api/docs" target="_blank" rel="noopener noreferrer">API documentation</a>).
-      Not an official EUDI Hub service.`.toString();
     installTooltip();
     document.querySelector('.skip-link')?.addEventListener('click', (e) => {
       e.preventDefault();
       main.focus();
     });
-    renderLangToggle(a);
+    document.querySelector<HTMLElement>('#lang')!.addEventListener('click', (e) => {
+      const l = (e.target as HTMLElement).closest<HTMLElement>('[data-lang]')?.dataset.lang;
+      if ((l === 'en' || l === 'de') && l !== preferredLang()) {
+        setPreferredLang(l);
+        render(a);
+        document.querySelector<HTMLElement>(`#lang [data-lang="${l}"]`)?.focus();
+      }
+    });
     main.addEventListener('click', (e) => {
       const anchor = (e.target as HTMLElement).closest<HTMLAnchorElement>('a[data-anchor]');
       if (anchor) {
         e.preventDefault();
-        document.querySelector(anchor.getAttribute('href')!.replace(/^#/, '#'))?.scrollIntoView({ behavior: 'smooth' });
+        document.querySelector(anchor.getAttribute('href')!)?.scrollIntoView({ behavior: 'smooth' });
       }
     });
     window.addEventListener('hashchange', () => render(a));
     render(a);
   } catch (err) {
-    main.innerHTML = html`<h1>Could not load the register</h1><p>${String(err)}</p><p>Run <code>npm run build:data</code> after a crawl.</p>`.toString();
+    main.innerHTML = html`<h1>${L('Could not load the register', 'Das Register konnte nicht geladen werden')}</h1><p>${String(err)}</p>`.toString();
   }
 }
 

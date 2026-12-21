@@ -23,6 +23,8 @@ export class Analytics {
   private readonly rpById: Map<string, RelyingParty>;
 
   readonly register: Register;
+  /** Language for labels; set by the viewer before each render. */
+  lang: 'en' | 'de' = 'en';
 
   constructor(register: Register) {
     this.register = register;
@@ -68,8 +70,15 @@ export class Analytics {
     return this.rpById.get(id);
   }
 
-  familyLabel(id: string): string {
-    return this.families.get(id)?.family.label ?? id;
+  familyLabel(id: string, lang: 'en' | 'de' = this.lang): string {
+    const f = this.families.get(id)?.family;
+    if (!f) return id;
+    return (lang === 'de' && f.labelDe) || f.label;
+  }
+
+  familyDescription(id: string, lang: 'en' | 'de' = this.lang): string | undefined {
+    const f = this.families.get(id)?.family;
+    return (lang === 'de' && f?.descriptionDe) || f?.description;
   }
 
   /** Families ordered by how many parties request them, then by issuers. */
@@ -134,11 +143,11 @@ export function rolesOf(rp: RelyingParty): 'both' | 'verifier' | 'issuer' | 'non
   return 'none';
 }
 
-export const ROLE_LABELS: Record<ReturnType<typeof rolesOf>, string> = {
-  verifier: 'Requests credentials only',
-  issuer: 'Issues attestations only',
-  both: 'Requests and issues',
-  none: 'Nothing declared',
+export const ROLE_LABELS: Record<ReturnType<typeof rolesOf>, { en: string; de: string }> = {
+  verifier: { en: 'Requests credentials only', de: 'Fragt nur Nachweise an' },
+  issuer: { en: 'Issues attestations only', de: 'Stellt nur Nachweise aus' },
+  both: { en: 'Requests and issues', de: 'Fragt an und stellt aus' },
+  none: { en: 'Nothing declared', de: 'Nichts angegeben' },
 };
 
 /** ISO week start (Monday) for a timestamp, as YYYY-MM-DD. */

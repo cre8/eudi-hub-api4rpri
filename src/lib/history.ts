@@ -16,9 +16,9 @@ export function registerEvents(rps: RelyingParty[]): RegisterEvent[] {
       ...rp.provides.map((a) => a.createdAt),
       ...rp.certificates.map((c) => c.validFrom),
     ].sort();
-    if (dates[0]) events.push({ ...base, at: dates[0], kind: 'rp-first-seen', detail: 'Earliest dated record' });
+    if (dates[0]) events.push({ ...base, at: dates[0], kind: 'rp-first-seen', detail: '' });
     for (const u of rp.uses) {
-      events.push({ ...base, at: u.createdAt, kind: 'use-registered', detail: useLabel(rp, u.id) });
+      events.push({ ...base, at: u.createdAt, kind: 'use-registered', useId: u.id, detail: useLabel(rp, u.id) });
     }
     for (const a of rp.provides) {
       events.push({ ...base, at: a.createdAt, kind: 'attestation-registered', detail: a.type });
@@ -29,7 +29,7 @@ export function registerEvents(rps: RelyingParty[]): RegisterEvent[] {
           ...base,
           at: c.revokedAt,
           kind: 'certificate-revoked',
-          detail: `${c.kind.replace('_', ' ')}${c.reason ? ` (${c.reason})` : ''}`,
+          detail: `${c.kind}${c.reason ? ` (${c.reason})` : ''}`,
         });
       }
     }
@@ -52,10 +52,10 @@ export function snapshotChanges(before: RelyingParty[], after: RelyingParty[], d
   for (const [id, rp] of next) {
     const old = prev.get(id);
     if (!old) {
-      push(rp, 'rp-added', 'Appeared in the register');
+      push(rp, 'rp-added', '');
       continue;
     }
-    if (old.status !== rp.status) push(rp, 'rp-status', `Status ${old.status} → ${rp.status}`);
+    if (old.status !== rp.status) push(rp, 'rp-status', `${old.status} → ${rp.status}`);
     const oldUses = new Map(old.uses.map((u) => [u.id, u]));
     const newUses = new Set(rp.uses.map((u) => u.id));
     for (const u of rp.uses) {
@@ -66,6 +66,6 @@ export function snapshotChanges(before: RelyingParty[], after: RelyingParty[], d
     const newAtt = new Set(rp.provides.map((a) => a.id));
     for (const a of old.provides) if (!newAtt.has(a.id)) push(rp, 'attestation-removed', a.type);
   }
-  for (const [id, rp] of prev) if (!next.has(id)) push(rp, 'rp-removed', 'No longer in the register');
+  for (const [id, rp] of prev) if (!next.has(id)) push(rp, 'rp-removed', '');
   return events;
 }

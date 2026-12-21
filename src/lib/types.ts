@@ -164,7 +164,9 @@ export interface RelyingParty {
 export interface Family {
   id: string;
   label: string;
+  labelDe?: string;
   description?: string;
+  descriptionDe?: string;
   types: string[];
 }
 
@@ -188,6 +190,8 @@ export interface RegisterEvent {
   source: 'register' | 'snapshot';
   rpId: string;
   rpName: string;
+  /** Set for events about one intended use, so the viewer can show its purpose in the chosen language. */
+  useId?: string;
   detail: string;
 }
 

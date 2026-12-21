@@ -11,6 +11,7 @@ export const FAMILIES: Family[] = [
     id: 'pid',
     label: 'PID',
     description: 'Person identification data from the national ID card',
+    descriptionDe: 'Personenidentifizierungsdaten aus dem Personalausweis',
     types: [
       'urn:eudi:pid:de:1',
       'urn:eudi:pid:1',
@@ -21,12 +22,15 @@ export const FAMILIES: Family[] = [
   {
     id: 'mdl',
     label: 'Mobile driving licence',
+    labelDe: 'Mobiler Führerschein',
     description: 'ISO/IEC 18013-5 mDL',
+    descriptionDe: 'ISO/IEC 18013-5 mDL',
     types: ['org.iso.18013.5.1.mDL'],
   },
   {
     id: 'employee',
     label: 'Employee ID',
+    labelDe: 'Mitarbeiterausweis',
     types: [
       'eu.europa.ec.eudi:employee:1',
       'https://auth.fokus.fraunhofer.de/credentials/fokus-employee/v3',
@@ -36,6 +40,7 @@ export const FAMILIES: Family[] = [
   {
     id: 'student-id',
     label: 'Student ID',
+    labelDe: 'Studierendenausweis',
     types: [
       'https://eudi.identity.fu-berlin.de/vct/student-id/0.6.0',
       'https://eudi.identity.fu-berlin.de/issuers/fu-berlin/credentials-metadata/vct/student-id-sd-jwt',
@@ -46,11 +51,13 @@ export const FAMILIES: Family[] = [
   {
     id: 'enrolment',
     label: 'Certificate of enrolment',
+    labelDe: 'Immatrikulationsbescheinigung',
     types: ['urn:eu.europa.ec.eudi:immatrikulationsbescheinigung:1.0'],
   },
   {
     id: 'ehrenamtskarte',
     label: 'Volunteer card (Ehrenamtskarte)',
+    labelDe: 'Ehrenamtskarte',
     types: ['urn:de:eaa:ehrenamtskarte:1'],
   },
   {
@@ -61,6 +68,7 @@ export const FAMILIES: Family[] = [
   {
     id: 'loyalty-card',
     label: 'Loyalty card',
+    labelDe: 'Kundenkarte',
     types: ['urn:eudi:eaa:loyalty-card:1'],
   },
 ];

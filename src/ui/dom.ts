@@ -33,34 +33,59 @@ function render(v: unknown): string {
   if (v instanceof Html) return v.value;
   if (Array.isArray(v)) return v.map(render).join('');
   if (v === null || v === undefined || v === false) return '';
+  if (typeof v === 'boolean') return String(v);
   return esc(v);
 }
 
 export type Lang = 'en' | 'de';
 
+/** The stored choice, else the browser's language. */
 export function preferredLang(): Lang {
-  return localStorage.getItem('lang') === 'de' ? 'de' : 'en';
+  const stored = localStorage.getItem('lang');
+  if (stored === 'de' || stored === 'en') return stored;
+  return navigator.language.toLowerCase().startsWith('de') ? 'de' : 'en';
 }
 
 export function setPreferredLang(lang: Lang): void {
   localStorage.setItem('lang', lang);
+  document.documentElement.lang = lang;
 }
 
+/** The interface text in the current language. */
+export function L(en: string, de: string): string {
+  return preferredLang() === 'de' ? de : en;
+}
+
+/** Interface markup in the current language. */
+export function LH(en: Html, de: Html): Html {
+  return preferredLang() === 'de' ? de : en;
+}
+
+export function locale(): string {
+  return preferredLang() === 'de' ? 'de-DE' : 'en-GB';
+}
+
+/** Text from the register in the current language, else the other one. */
 export function pick(text: Text): string {
   const lang = preferredLang();
   return text[lang] ?? text[lang === 'en' ? 'de' : 'en'] ?? '';
 }
 
-const numberFormat = new Intl.NumberFormat('en');
-export const fmt = (n: number): string => numberFormat.format(n);
-export const pct = (n: number): string => `${Math.round(n * 100)}%`;
+export const fmt = (n: number): string => new Intl.NumberFormat(locale()).format(n);
+export const pct = (n: number): string =>
+  new Intl.NumberFormat(locale(), { style: 'percent', maximumFractionDigits: 0 }).format(n);
 
 export function date(iso: string | null | undefined): string {
   if (!iso) return '–';
-  return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+  return new Date(iso).toLocaleDateString(locale(), { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 }
 
-export function plural(n: number, one: string, many = `${one}s`): string {
+export function shortDate(iso: string): string {
+  return new Date(iso).toLocaleDateString(locale(), { day: 'numeric', month: 'short', timeZone: 'UTC' });
+}
+
+/** "3 events" / "3 Ereignisse": pass the singular and plural of the current language. */
+export function plural(n: number, one: string, many: string): string {
   return `${fmt(n)} ${n === 1 ? one : many}`;
 }
 

@@ -1,9 +1,9 @@
 import MiniSearch from 'minisearch';
-import { type Analytics, ROLE_LABELS, rolesOf } from '../lib/analytics.ts';
+import { type Analytics, rolesOf } from '../lib/analytics.ts';
 import { CATEGORIES, OTHER_CATEGORY } from '../lib/categories.ts';
 import type { RelyingParty } from '../lib/types.ts';
-import { type Html, html, pick, plural, route, truncate } from '../ui/dom.ts';
-import { pageHeader, rpHref, useCard } from '../ui/parts.ts';
+import { type Html, L, html, pick, plural, route, truncate } from '../ui/dom.ts';
+import { catLabel, pageHeader, roleLabel, rpHref, useCard } from '../ui/parts.ts';
 
 interface Doc {
   id: string;
@@ -32,8 +32,9 @@ function indexFor(a: Analytics): MiniSearch<Doc> {
       legalNames: rp.legalNames.join(' '),
       description: [rp.description.en, rp.description.de].join(' '),
       purposes: rp.uses.map((u) => [u.purpose.en, u.purpose.de].join(' ')).join(' '),
+      // Both languages, so "Führerschein" and "driving licence" find the same credential.
       credentials: [...rp.uses.flatMap((u) => u.credentials), ...rp.provides]
-        .map((c) => `${a.familyLabel(c.family)} ${c.type}`)
+        .map((c) => `${a.familyLabel(c.family, 'en')} ${a.familyLabel(c.family, 'de')} ${c.type}`)
         .join(' '),
       fields: rp.uses.flatMap((u) => u.credentials.flatMap((c) => c.claims.map((cl) => cl.path))).join(' '),
       authority: rp.authority?.name ?? '',
@@ -67,7 +68,7 @@ function matchesFilters(rp: RelyingParty, p: SearchParams): boolean {
 
 function select(name: keyof SearchParams, label: string, value: string | undefined, options: [string, string][]): Html {
   return html`<label class="filter"><span>${label}</span><select name="${name}">
-    <option value="">All</option>
+    <option value="">${L('All', 'Alle')}</option>
     ${options.map(([v, l]) => html`<option value="${v}"${v === value ? html` selected` : ''}>${l}</option>`)}
   </select></label>`;
 }
@@ -80,20 +81,31 @@ export function searchPage(a: Analytics, p: SearchParams): Html {
   const families = a.familiesByDemand();
 
   return html`
-    ${pageHeader('Search the register', 'Names, service descriptions, purposes in German and English, credential types and field names.')}
+    ${pageHeader(
+      L('Search the register', 'Register durchsuchen'),
+      L(
+        'Names, service descriptions, purposes in German and English, credential types and field names.',
+        'Namen, Dienstbeschreibungen, Zwecke auf Deutsch und Englisch, Nachweistypen und Feldnamen.',
+      ),
+    )}
     <form class="search card" id="search-form" role="search">
-      <label class="search-box"><span class="visually-hidden">Search</span>
-        <input type="search" name="q" value="${q}" placeholder="e.g. Führerschein, age_equal_or_over, Sparkasse, AML" autocomplete="off" autofocus>
+      <label class="search-box"><span class="visually-hidden">${L('Search', 'Suche')}</span>
+        <input type="search" name="q" value="${q}" placeholder="${L('e.g. driving licence, age_equal_or_over, Sparkasse, AML', 'z. B. Führerschein, age_equal_or_over, Sparkasse, Geldwäsche')}" autocomplete="off" enterkeyhint="search">
       </label>
       <div class="filters">
-        ${select('role', 'Role', p.role, Object.entries({ verifier: 'Requests credentials', issuer: 'Issues attestations', both: ROLE_LABELS.both, none: ROLE_LABELS.none }))}
-        ${select('sector', 'Sector', p.sector, [['public', 'Public sector'], ['private', 'Private']])}
-        ${select('family', 'Credential', p.family, families.map((f) => [f.family.id, f.family.label]))}
-        ${select('category', 'Purpose', p.category, [...CATEGORIES, OTHER_CATEGORY].map((c) => [c.id, c.label]))}
-        ${select('authority', 'Data protection authority', p.authority, authorities.map((n) => [n, n]))}
+        ${select('role', L('Role', 'Rolle'), p.role, [
+          ['verifier', L('Requests credentials', 'Fragt Nachweise an')],
+          ['issuer', L('Issues attestations', 'Stellt Nachweise aus')],
+          ['both', roleLabel('both')],
+          ['none', roleLabel('none')],
+        ])}
+        ${select('sector', L('Sector', 'Sektor'), p.sector, [['public', L('Public sector', 'Öffentliche Stelle')], ['private', L('Private', 'Privat')]])}
+        ${select('family', L('Credential', 'Nachweis'), p.family, families.map((f) => [f.family.id, a.familyLabel(f.family.id)]))}
+        ${select('category', L('Purpose', 'Zweck'), p.category, [...CATEGORIES, OTHER_CATEGORY].map((c) => [c.id, catLabel(c.id)]))}
+        ${select('authority', L('Data protection authority', 'Datenschutzaufsicht'), p.authority, authorities.map((n) => [n, n]))}
       </div>
     </form>
-    <p class="result-count" role="status">${plural(results.length, 'relying party', 'relying parties')}</p>
+    <p class="result-count" role="status">${plural(results.length, L('relying party', 'vertrauender Beteiligter'), L('relying parties', 'vertrauende Beteiligte'))}</p>
     <div class="results">${results.map((rp) => resultCard(a, rp, p, q))}</div>`;
 }
 
@@ -110,17 +122,17 @@ function resultCard(a: Analytics, rp: RelyingParty, p: SearchParams, q: string):
         return terms.some((t) => hay.includes(t));
       })
     : uses;
-  const role = rolesOf(rp);
+  const issued = [...new Set(rp.provides.map((x) => a.familyLabel(x.family)))];
   return html`<article class="card result">
     <header>
       <h2><a href="${rpHref(rp.id)}">${rp.name}</a></h2>
-      <p class="badges"><span class="badge">${ROLE_LABELS[role]}</span><span class="badge">${rp.isPublic ? 'Public sector' : 'Private'}</span>
-        ${rp.provides.length ? html`<span class="badge">Issues ${rp.provides.map((x) => a.familyLabel(x.family)).filter((v, i, arr) => arr.indexOf(v) === i).join(', ')}</span>` : ''}</p>
+      <p class="badges"><span class="badge">${roleLabel(rolesOf(rp))}</span><span class="badge">${rp.isPublic ? L('Public sector', 'Öffentliche Stelle') : L('Private', 'Privat')}</span>
+        ${issued.length ? html`<span class="badge">${L('Issues', 'Stellt aus:')} ${issued.join(', ')}</span>` : ''}</p>
       ${pick(rp.description) ? html`<p class="muted">${truncate(pick(rp.description), 220)}</p>` : ''}
     </header>
     ${shown.slice(0, 3).map((u) => useCard(a, rp, u))}
     ${shown.length > 3 || uses.length > shown.length
-      ? html`<p><a href="${rpHref(rp.id)}">${plural(rp.uses.length, 'intended use')} in total</a></p>`
+      ? html`<p><a href="${rpHref(rp.id)}">${L(`${rp.uses.length} intended uses in total`, `${rp.uses.length} beabsichtigte Verwendungen insgesamt`)}</a></p>`
       : ''}
   </article>`;
 }
@@ -141,5 +153,10 @@ export function bindSearch(): void {
       timer = window.setTimeout(go, 200);
     } else go();
   });
-  form.addEventListener('submit', (e) => (e.preventDefault(), go()));
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    go();
+    // On phones, close the keyboard so the results can be seen.
+    (document.activeElement as HTMLElement | null)?.blur();
+  });
 }
