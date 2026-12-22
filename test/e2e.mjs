@@ -216,5 +216,99 @@ validate('ConsistencyProof', cons, 'consistency proof');
 }
 ok((await fetch(BASE + '/wrp', { method: 'POST' })).status === 405, 'API-5.1.1-05 read-only');
 
+// ---- extensions (not part of EN 319 486)
+ok(disc.x_extensions?.export_uri && disc.x_extensions.event_stream_uri && disc.x_extensions.ui_uri, 'discovery lists the extensions');
+{
+  // certificates are checked against the CAs of the source
+  const certs = all.flatMap((x) => x.certificates);
+  const by = (r) => certs.filter((c) => c.x_verification?.result === r).length;
+  console.log(`certificate check: ${by('verified')} verified, ${by('issuer_unknown')} issuer unknown, ${by('failed')} failed`);
+  ok(certs.every((c) => c.x_verification && typeof c.x_verification.subjectMatchesWrp === 'boolean'), 'every certificate has x_verification');
+  ok(by('verified') > 0, 'certificates verify against the CAs of the source');
+  const ca = await get('/x/source-ca.pem');
+  ok(ca.status === 200 && (await ca.text()).includes('BEGIN CERTIFICATE'), '/x/source-ca.pem');
+
+  // source dates
+  const withSrc = all.filter((x) => x.x_source);
+  ok(withSrc.length === all.length, 'every WRP has x_source');
+  ok(withSrc.some((x) => x.x_source.earliestKnownAt && x.x_source.earliestKnownAt < x.firstRegisteredAt), 'earliestKnownAt is before the first observation');
+  const uncert = withSrc.flatMap((x) => x.x_source.intendedUses.filter((u) => !u.certificateBacked).map((u) => [x, u]));
+  ok(uncert.every(([x, u]) => !x.intendedUses.some((i) => i.intendedUseIdentifier === u.intendedUseId)), 'certificateBacked=false: not in intendedUses');
+  ok(all.every((x) => x.services.every((s) => s.intendedUseIds.every((id) => x.x_source.intendedUses.some((u) => u.intendedUseId === id)))), 'every intendedUseId of a service resolves in x_source');
+  console.log(`intended uses without registration certificate: ${uncert.length}`);
+
+  // lookup by certificate
+  const rcWrp = all.find((x) => x.certificates.some((c) => c.tokenId)) ?? w;
+  const c = rcWrp.certificates.find((x) => x.tokenId) ?? rcWrp.certificates[0];
+  if (c) {
+    const hex = c.certificateFingerprint.slice(8);
+    for (const [id, how] of [[c.certificateFingerprint, 'fingerprint'], [hex.toUpperCase(), 'bare hex'], [Buffer.from(hex, 'hex').toString('base64url'), 'base64url'], ...(c.tokenId ? [[c.tokenId, 'jti']] : [])]) {
+      const r = await json(`/x/certificates/${encodeURIComponent(id)}`);
+      ok(r.data.wrp.wrpId === rcWrp.wrpId && r.data.certificate.certificateFingerprint === c.certificateFingerprint && r.data.events.issued.event_id === c.issuedEventId, `certificate lookup by ${how}`);
+    }
+    const signed = await get(`/x/certificates/${encodeURIComponent(c.certificateFingerprint)}`, 'application/jwt');
+    ok(verifyJws(await signed.text(), 'register-statement+jwt').payload.statement_type === 'x_certificate', 'certificate lookup as signed statement');
+  }
+  ok((await get('/x/certificates/' + '0'.repeat(64))).status === 404, 'unknown certificate -> 404');
+
+  // download of a register state
+  const man = await json('/x/export');
+  const f = man.files[0];
+  const file = await fetch(f.url.replace(disc.api_base_url, BASE));
+  const bytes = Buffer.from(await file.arrayBuffer());
+  ok(file.headers.get('cache-control')?.includes('immutable'), 'export file of a fixed state is immutable');
+  ok(bytes.length === f.bytes && createHash('sha256').update(bytes).digest('hex') === f.sha256, 'export file matches size and SHA-256 of the manifest');
+  const rows = bytes.toString('utf8').trimEnd().split('\n').map((l) => JSON.parse(l));
+  ok(rows.length === f.records && rows.length === all.length && rows.every((x, i) => x.wrpId === all[i].wrpId), 'export has every WRP in order');
+  ok(verifyJws(await (await get('/x/export', 'application/jwt')).text(), 'register-statement+jwt').payload.files[0].sha256 === f.sha256, 'signed manifest names the same file');
+
+  // event stream: replay from a sequence number
+  const ac = new AbortController();
+  const sse = await fetch(`${BASE}/x/events/stream?after_sequence=${head - 2}`, { signal: ac.signal });
+  ok(sse.headers.get('content-type')?.startsWith('text/event-stream'), 'event stream content type');
+  let buf = '';
+  const reader = sse.body.getReader();
+  const until = Date.now() + 5000;
+  while ((buf.match(/\ndata: /g) ?? []).length < 2 && Date.now() < until) buf += Buffer.from((await reader.read()).value ?? []).toString();
+  ac.abort();
+  const ids = [...buf.matchAll(/^id: (\d+)$/gm)].map((m) => m[1]);
+  ok(ids.join() === `${head - 1},${head}`, `event stream replays the events after a sequence number (${ids.join()})`);
+  const sent = JSON.parse(/^data: (.*)$/m.exec(buf)[1]);
+  ok(sent.event_id === evPage.data[head - 2].event_id, 'stream sends the events as published');
+
+  // feed and page
+  const feed = await get('/x/feed.atom', null);
+  const feedXml = await feed.text();
+  ok(feed.headers.get('content-type')?.startsWith('application/atom+xml') && (feedXml.match(/<entry>/g) ?? []).length === Math.min(50, head) && !/<title>[^<]*&(?!#\d+;)/.test(feedXml), 'Atom feed');
+  const one = await (await get(`/x/feed.atom?wrp_id=${encodeURIComponent(w.wrpId)}`, null)).text();
+  ok(one.includes('<entry>') && [...one.matchAll(/<summary>([^<]*)<\/summary>/g)].every((m) => m[1].includes(w.wrpId.replace(/[<>&"']/g, (ch) => `&#${ch.charCodeAt(0)};`))), 'feed of one WRP');
+  const ui = await get('/ui', 'text/html');
+  ok(ui.status === 200 && ui.headers.get('content-security-policy')?.includes("default-src 'none'") && (await ui.text()).includes('<main'), 'page for people');
+  ok((await get('/', 'text/html')).headers.get('location')?.endsWith('/ui'), 'browsers are sent to the page');
+  ok((await get('/', 'application/json')).headers.get('location')?.endsWith('/.well-known/registrar-api'), 'programs are sent to the discovery document');
+}
+
+// ---- verification helper against this instance
+{
+  const { execFileSync } = await import('node:child_process');
+  const { mkdtempSync } = await import('node:fs');
+  const os = await import('node:os');
+  const state = `${mkdtempSync(os.tmpdir() + '/api4rpri-verify-')}/head.json`;
+  const run = (...args) => {
+    try {
+      return execFileSync(process.execPath, ['tools/api4rpri-verify.mjs', BASE, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (e) {
+      return `EXIT ${e.status} ${e.stderr}`;
+    }
+  };
+  let o = run('audit', '--state', state);
+  ok(o.startsWith('OK') && o.includes(`${head} events`), `verify audit: ${o.split('\n')[0]}`);
+  o = run('audit', '--state', state);
+  ok(o.includes('continues'), 'verify audit: consistency with the previous run');
+  ok(run('event', String(seqN)).startsWith('OK'), 'verify event');
+  ok(run('statement', '/wrp?status=active&limit=3').startsWith('OK'), 'verify statement');
+  ok(run('event', String(head + 5)).startsWith('EXIT 1'), 'verify fails for an event that is not in the log');
+}
+
 console.log(`${checks - failures}/${checks} checks passed`);
 process.exit(failures ? 1 : 0);

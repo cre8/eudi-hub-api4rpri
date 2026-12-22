@@ -129,6 +129,42 @@ export interface RegistrationRecordPayload {
   supervisoryAuthority?: SupervisoryAuthority;
   policy?: Policy[];
   registryURI: string;
+  x_source?: SourceInfo;
+}
+
+/* ---------- extensions (not part of EN 319 486) ---------- */
+
+/** An intended use as the source register lists it. */
+export interface SourceIntendedUse {
+  intendedUseId: string;
+  status: string;
+  createdAt?: string;
+  revocationDate?: string;
+  purpose: MultiLangString[];
+  privacyPolicy?: string;
+  requestedCredentials: unknown[];
+}
+
+/** Data of the source register that the WRP data model has no element for (claim x_source of a registration record). */
+export interface SourceInfo {
+  /** Identifier of the WRP in the source API. */
+  id: string;
+  intendedUses: SourceIntendedUse[];
+  providedAttestations: Array<{ format: string; meta: Record<string, unknown>; createdAt?: string }>;
+}
+
+/** Result of checking a certificate against the CA certificates of the source register. */
+export interface CertificateVerification {
+  /** verified: signed by a CA of the source. failed: a signature is not valid. issuer_unknown: no CA certificate to check against. */
+  result: 'verified' | 'failed' | 'issuer_unknown';
+  reason?: string;
+  /** Distinguished name of the issuing CA. */
+  issuer?: string;
+  /** Registration certificates: subject of the certificate that signed the JWT. */
+  signer?: string;
+  issuerCertificateFingerprint?: string;
+  /** The certificate names the WRP it is published for. */
+  subjectMatchesWrp: boolean;
 }
 
 export interface Claim {
@@ -157,6 +193,8 @@ export interface IntendedUse {
   certificateFingerprints: string[];
   currentCertificateFingerprints: string[];
   links: Record<string, string>;
+  /** What the source register says about this intended use. */
+  x_source?: { status: string; createdAt?: string; revocationDate?: string };
 }
 
 export interface Certificate {
@@ -175,6 +213,7 @@ export interface Certificate {
   intendedUseIdentifier?: string;
   tokenId?: string;
   certificate: { mediaType: string; encoded: string };
+  x_verification?: CertificateVerification;
 }
 
 export interface RegistrationRecordEntry {
@@ -217,6 +256,17 @@ export interface WalletRelyingParty {
   certificates: Certificate[];
   registrationRecords: RegistrationRecordEntry[];
   links: Record<string, string>;
+  x_source?: {
+    id: string;
+    /**
+     * Earliest time the source data carries for this WRP (creation of an intended use or a
+     * provided attestation, start of validity of a certificate): it was registered no later.
+     */
+    earliestKnownAt?: string;
+    /** All intended uses of the source, also those without a registration certificate. */
+    intendedUses: Array<SourceIntendedUse & { certificateBacked: boolean }>;
+    providedAttestations: SourceInfo['providedAttestations'];
+  };
 }
 
 export interface Snapshot {

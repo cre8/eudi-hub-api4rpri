@@ -1,5 +1,6 @@
 import {
   Certificate,
+  CertificateVerification,
   Claim,
   Credential,
   IntendedUse,
@@ -91,7 +92,9 @@ function rcCredentials(rc: Record<string, unknown>): Credential[] {
  * The register state at (asOf, evaluatedAt): Annex C applied to the events
  * with sequence numbers 1..asOf.
  */
-export function deriveRegister(events: LogEvent[], evaluatedAt: string): RegisterState {
+export type Verifier = (c: ParsedCertificate, wrpId: string) => CertificateVerification;
+
+export function deriveRegister(events: LogEvent[], evaluatedAt: string, verify?: Verifier): RegisterState {
   const t = Date.parse(evaluatedAt);
   const acc = new Map<string, WrpAcc>();
   const certsByFp = new Map<string, CertInfo>();
@@ -143,6 +146,7 @@ export function deriveRegister(events: LogEvent[], evaluatedAt: string): Registe
         if (typeof iu === 'string') out.intendedUseIdentifier = iu;
         if (c.parsed.tokenId) out.tokenId = c.parsed.tokenId; // API-5.5.2-04
       }
+      if (verify) out.x_verification = verify(c.parsed, wrpId);
       return out;
     });
 
@@ -186,6 +190,14 @@ export function deriveRegister(events: LogEvent[], evaluatedAt: string): Registe
         });
         const end = Math.max(...ends.filter((x) => Number.isFinite(x) && x <= t));
         if (Number.isFinite(end)) iu.revokedAt = isoDate(end);
+      }
+      const src = r.x_source?.intendedUses.find((u) => u.intendedUseId === id);
+      if (src) {
+        iu.x_source = {
+          status: src.status,
+          ...(src.createdAt ? { createdAt: src.createdAt } : {}),
+          ...(src.revocationDate ? { revocationDate: src.revocationDate } : {}),
+        };
       }
       intendedUses.push(iu);
     }
@@ -244,6 +256,19 @@ export function deriveRegister(events: LogEvent[], evaluatedAt: string): Registe
       registrationRecords,
       links: { self: wrpLink(wrpId), certificateEvents: `/certificate-events?wrp_id=${encodeURIComponent(wrpId)}` },
     };
+    if (r.x_source) {
+      const dates = [
+        ...r.x_source.intendedUses.map((u) => u.createdAt),
+        ...r.x_source.providedAttestations.map((p) => p.createdAt),
+        ...a.certs.map((c) => c.parsed.validFrom),
+      ].filter((x): x is string => !!x).sort();
+      wrp.x_source = {
+        id: r.x_source.id,
+        ...(dates.length ? { earliestKnownAt: dates[0] } : {}),
+        intendedUses: r.x_source.intendedUses.map((u) => ({ ...u, certificateBacked: iuMap.has(u.intendedUseId) })),
+        providedAttestations: r.x_source.providedAttestations,
+      };
+    }
     wrps.push(wrp);
   }
 

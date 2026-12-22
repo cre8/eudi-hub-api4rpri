@@ -16,6 +16,7 @@ const { EventLogService } = require('../dist/log/event-log.service.js');
 const { SignerService } = require('../dist/crypto/signer.service.js');
 const { HubClient } = require('../dist/hub/hub.client.js');
 const { SyncService } = require('../dist/sync/sync.service.js');
+const { SourceTrustService } = require('../dist/hub/source-trust.service.js');
 const { decodeJwsPayload } = require('../dist/common/util.js');
 
 let passed = 0;
@@ -27,6 +28,7 @@ function check(name, ok, info = '') {
 }
 
 // ---- fake hub
+const use = (id, createdAt) => ({ intendedUseId: id, status: 'active', purpose: [{ lang: 'en', value: `Use ${id}` }], privacyPolicy: null, createdAt, revocationDate: null, requestedCredentials: [] });
 const wrp = (i, status = 'active') => ({
   id: `id-${i}`,
   displayName: `WRP ${i}`,
@@ -67,7 +69,7 @@ const server = http.createServer((req, res) => {
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'api4rpri-sync-'));
-const cfg = loadConfig({ DATA_DIR: dir, HUB_BASE_URL: `http://127.0.0.1:${server.address().port}`, PUBLIC_BASE_URL: 'http://mirror.test' });
+const cfg = loadConfig({ DATA_DIR: dir, HUB_BASE_URL: `http://127.0.0.1:${server.address().port}`, PUBLIC_BASE_URL: 'http://mirror.test', SOURCE_CA_URLS: '' });
 const signer = new SignerService(cfg);
 await signer.init();
 
@@ -75,7 +77,9 @@ await signer.init();
 function start() {
   const log = new EventLogService(cfg);
   log.init();
-  const sync = new SyncService(cfg, new HubClient(cfg), log, signer);
+  const trust = new SourceTrustService(cfg);
+  trust.init();
+  const sync = new SyncService(cfg, new HubClient(cfg), log, signer, trust);
   sync.init();
   return { log, sync };
 }
@@ -155,6 +159,22 @@ check('it is recorded once its status is known', log.head === 122 && statusOf(lo
 publish([...range(120).slice(1).map((w) => (w.id === 'id-8' ? { ...w, status: 'suspended' } : w.id === 'id-9' ? { ...w, status: 'revoked' } : w)), wrp(500)]);
 await sync.syncNow();
 check('suspended and revoked are recorded', statusOf(log, idOf(8)) === 'suspended' && statusOf(log, idOf(9)) === 'cancelled' && log.head === 124);
+
+// 11. Hub data without an element in the data model is kept in the record; a new order is not a change.
+const withUses = (uses) => [...range(120).slice(1).map((w) => (w.id === 'id-20' ? { ...w, intendedUses: uses } : w.id === 'id-8' ? { ...w, status: 'suspended' } : w.id === 'id-9' ? { ...w, status: 'revoked' } : w)), wrp(500)];
+publish(withUses([use('b', '2026-03-01T10:00:00.000Z'), use('a', '2026-02-01T10:00:00.000Z')]));
+await sync.syncNow();
+{
+  const e = log.upTo(log.head).filter((x) => x.wrp_id === idOf(20)).pop();
+  const src = decodeJwsPayload(e.registration_record.encoded).x_source;
+  check('record carries the hub intended uses and dates (x_source)', log.head === 125 && src?.id === 'id-20' && src.intendedUses.map((u) => u.intendedUseId).join() === 'a,b' && src.intendedUses[0].createdAt === '2026-02-01T10:00:00.000Z');
+  const { deriveRegister } = require('../dist/register/derive.js');
+  const w = deriveRegister(log.upTo(log.head), new Date().toISOString()).wrps.find((x) => x.wrpId === idOf(20));
+  check('derived WRP: earliestKnownAt and intended uses without certificate', w.x_source?.earliestKnownAt === '2026-02-01T10:00:00.000Z' && w.x_source.intendedUses.length === 2 && w.x_source.intendedUses.every((u) => u.certificateBacked === false) && w.intendedUses.length === 0);
+}
+publish(withUses([use('a', '2026-02-01T10:00:00.000Z'), use('b', '2026-03-01T10:00:00.000Z')]));
+await sync.syncNow();
+check('the same intended uses in another order are not a change', log.head === 125);
 
 server.close();
 console.log(`${passed}/${passed + failed} sync checks passed`);

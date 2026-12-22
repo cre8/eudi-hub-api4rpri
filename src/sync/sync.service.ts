@@ -9,6 +9,7 @@ import { decodeJwsPayload, isoDate, jcs } from '../common/util';
 import { SignerService } from '../crypto/signer.service';
 import { EventLogService, NewEvent } from '../log/event-log.service';
 import { HubClient, HubSnapshot } from '../hub/hub.client';
+import { SourceTrustService } from '../hub/source-trust.service';
 import {
   RecordContent,
   hubCertificateArtifact,
@@ -26,12 +27,21 @@ interface SyncState {
   lastAttemptAt?: string;
   lastError?: string;
   lastAppended?: number;
+  /** MAPPING_VERSION of the last snapshot applied. */
+  mappingVersion?: number;
   /**
    * WRPs with a registration that is not cancelled and that the hub no longer
    * lists: when they were first absent, and from how many snapshots in a row.
    */
   missing?: Record<string, MissingWrp>;
 }
+
+/**
+ * Version of the mapping from hub data to record content. Raised when the
+ * mapping changes, so that the next sync reads the hub in full even if the
+ * hub itself is unchanged, and records what the new mapping adds.
+ */
+const MAPPING_VERSION = 2;
 
 interface MissingWrp {
   since: string;
@@ -76,6 +86,7 @@ export class SyncService implements OnApplicationShutdown {
     private readonly hub: HubClient,
     private readonly events: EventLogService,
     private readonly signer: SignerService,
+    private readonly trust: SourceTrustService,
   ) {}
 
   init(): void {
@@ -114,8 +125,10 @@ export class SyncService implements OnApplicationShutdown {
 
   private async run(): Promise<void> {
     this.state.lastAttemptAt = new Date().toISOString();
+    await this.trust.refresh();
     try {
-      const snap = await this.hub.fetchAll(this.events.head > 0 ? this.state.etag : undefined);
+      const current = this.events.head > 0 && this.state.mappingVersion === MAPPING_VERSION;
+      const snap = await this.hub.fetchAll(current ? this.state.etag : undefined);
       if (snap === null) {
         this.log.log('Hub unchanged (ETag)');
         this.state.lastSuccessAt = new Date().toISOString();
@@ -126,6 +139,7 @@ export class SyncService implements OnApplicationShutdown {
         this.state = {
           ...this.state,
           etag: snap.etag,
+          mappingVersion: MAPPING_VERSION,
           hubSyncedAt: snap.syncedAt,
           lastSuccessAt: new Date().toISOString(),
           lastError: undefined,

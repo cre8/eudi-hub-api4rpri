@@ -6,10 +6,11 @@ import {
   RegistrationStatus,
   RevocationReason,
   SignedArtifact,
+  SourceInfo,
   SupervisoryAuthority,
   WalletRelyingPartyService,
 } from '../common/types';
-import { asArray, decodeJwsPayload, fingerprint, isoDate } from '../common/util';
+import { asArray, cmpUtf8, decodeJwsPayload, fingerprint, isoDate } from '../common/util';
 import { HubCertificate, HubWrp } from './hub.client';
 
 /**
@@ -82,7 +83,7 @@ function serviceStatus(s: RegistrationStatus): WalletRelyingPartyService['status
 
 export function mapProvidedAttestations(w: HubWrp): ProvidedAttestation[] {
   const out: ProvidedAttestation[] = [];
-  for (const pa of w.providedAttestations) {
+  for (const pa of [...w.providedAttestations].sort((a, b) => cmpUtf8(String(a.id), String(b.id)))) {
     const m = pa.meta ?? {};
     const types = [
       ...asArray(m.vctValues as string[]),
@@ -95,6 +96,36 @@ export function mapProvidedAttestations(w: HubWrp): ProvidedAttestation[] {
     for (const type of types) out.push({ format: pa.format, type });
   }
   return out;
+}
+
+const isoOrUndefined = (v: unknown): string | undefined => {
+  const t = typeof v === 'string' ? Date.parse(v) : NaN;
+  return Number.isNaN(t) ? undefined : new Date(t).toISOString();
+};
+
+/**
+ * Hub data without an element in the WRP data model: the hub's own list of
+ * intended uses (also those without a registration certificate) and its
+ * dates. Sorted, so that a changed order in the hub is not a change.
+ */
+export function sourceInfo(w: HubWrp): SourceInfo {
+  return {
+    id: w.id,
+    intendedUses: w.intendedUses
+      .map((u) => ({
+        intendedUseId: u.intendedUseId,
+        status: String(u.status),
+        createdAt: isoOrUndefined(u.createdAt),
+        revocationDate: isoOrUndefined(u.revocationDate),
+        purpose: asArray(u.purpose).map((p) => ({ lang: p.lang, content: p.value })),
+        privacyPolicy: u.privacyPolicy ?? undefined,
+        requestedCredentials: asArray(u.requestedCredentials),
+      }))
+      .sort((a, b) => cmpUtf8(a.intendedUseId, b.intendedUseId)),
+    providedAttestations: [...w.providedAttestations]
+      .sort((a, b) => cmpUtf8(String(a.id), String(b.id)))
+      .map((p) => ({ format: p.format, meta: p.meta ?? {}, createdAt: isoOrUndefined(p.createdAt) })),
+  };
 }
 
 /**
@@ -117,7 +148,8 @@ export function recordContent(
     serviceIdentifier,
     serviceTradeName: w.displayName,
     srvDescription: w.serviceDescriptions.map((d) => ({ lang: d.lang, content: d.value })),
-    intendedUseIds: w.intendedUses.map((u) => u.intendedUseId),
+    // Sorted: the order in which the hub lists them carries no meaning and must not look like a change.
+    intendedUseIds: w.intendedUses.map((u) => u.intendedUseId).sort(cmpUtf8),
     providesAttestations: mapProvidedAttestations(w),
     status: serviceStatus(status),
     createdAt: prevService?.createdAt ?? (created ? isoDate(created) : today),
@@ -156,6 +188,7 @@ export function recordContent(
     isIntermediary: false,
     supervisoryAuthority,
     registryURI,
+    x_source: sourceInfo(w),
   };
   return JSON.parse(JSON.stringify(content)); // drop undefined members
 }

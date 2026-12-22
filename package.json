@@ -10,7 +10,9 @@
     "dev": "tsc -p tsconfig.json && node dist/main.js",
     "test:e2e": "npm run build && node test/e2e.mjs",
     "test:crash": "npm run build && node test/crash.mjs",
-    "test:sync": "npm run build && node test/sync.mjs"
+    "test:sync": "npm run build && node test/sync.mjs",
+    "test:verify": "npm run build && node test/verify.mjs",
+    "verify": "node tools/api4rpri-verify.mjs"
   },
   "engines": {
     "node": ">=22"

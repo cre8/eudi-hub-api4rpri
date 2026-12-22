@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Register of wallet-relying parties</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f7f9; --card: #fff; --text: #1a1d21; --muted: #5d6673; --line: #dde1e7; --accent: #1d4ed8;
+    --ok: #17734a; --ok-bg: #e2f4ea; --warn: #8a5a00; --warn-bg: #fdf1d3; --bad: #a12020; --bad-bg: #fbe3e3; --off: #555d68; --off-bg: #e9ecf0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14171b; --card: #1d2126; --text: #e7eaee; --muted: #9aa4b1; --line: #313842; --accent: #8fb4ff;
+      --ok: #7ddba8; --ok-bg: #15382a; --warn: #f1c96b; --warn-bg: #3d3112; --bad: #ff9c9c; --bad-bg: #452020; --off: #b3bcc8; --off-bg: #2a3038;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  a { color: var(--accent); }
+  header.top { background: var(--card); border-bottom: 1px solid var(--line); }
+  .wrap { max-width: 1000px; margin: 0 auto; padding: 0 16px; }
+  header.top .wrap { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; padding-top: 14px; padding-bottom: 14px; }
+  header.top h1 { font-size: 18px; margin: 0; }
+  header.top h1 a { color: inherit; text-decoration: none; }
+  header.top nav { margin-left: auto; display: flex; gap: 14px; font-size: 14px; }
+  #notice { background: var(--warn-bg); color: var(--warn); border-bottom: 1px solid var(--line); font-size: 13.5px; }
+  #notice .wrap { padding-top: 10px; padding-bottom: 10px; }
+  main { padding: 20px 0 60px; }
+  form.search { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+  input, select, button { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+  input[type=search] { flex: 1 1 260px; min-width: 0; }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--card); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .meta { color: var(--muted); font-size: 13.5px; }
+  ul.list { list-style: none; margin: 12px 0; padding: 0; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+  ul.list li + li { border-top: 1px solid var(--line); }
+  ul.list a { display: flex; gap: 12px; align-items: center; padding: 12px 14px; color: inherit; text-decoration: none; }
+  ul.list a:hover { background: var(--bg); }
+  ul.list .name { font-weight: 600; overflow-wrap: anywhere; }
+  ul.list .grow { flex: 1; min-width: 0; }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+  .b-ok { background: var(--ok-bg); color: var(--ok); } .b-warn { background: var(--warn-bg); color: var(--warn); }
+  .b-bad { background: var(--bad-bg); color: var(--bad); } .b-off { background: var(--off-bg); color: var(--off); }
+  section.card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin: 14px 0; }
+  section.card h2 { font-size: 16px; margin: 0 0 10px; }
+  h1.title { font-size: 24px; margin: 6px 0 4px; overflow-wrap: anywhere; }
+  dl { display: grid; grid-template-columns: minmax(120px, 200px) 1fr; gap: 6px 16px; margin: 0; }
+  dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
+  @media (max-width: 560px) { dl { grid-template-columns: 1fr; gap: 0; } dd { margin-bottom: 8px; } }
+  code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; overflow-wrap: anywhere; }
+  .item { border-top: 1px solid var(--line); padding: 12px 0; }
+  .item:first-of-type { border-top: 0; padding-top: 0; }
+  .item h3 { font-size: 15px; margin: 0 0 6px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .tablewrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { text-align: left; padding: 7px 10px 7px 0; border-top: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; border-top: 0; white-space: nowrap; }
+  .error { color: var(--bad); }
+  ul.plain { margin: 0; padding-left: 18px; }
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <h1><a href="#/">Register of wallet-relying parties</a></h1>
+  <nav><a href="docs">API documentation</a><a href="x/feed.atom">Feed</a><a href=".well-known/registrar-api">Discovery</a></nav>
+</div></header>
+<div id="notice" role="note" hidden><div class="wrap"></div></div>
+<main class="wrap" id="main" aria-live="polite"></main>
+<script>
+'use strict';
+const main = document.getElementById('main');
+
+/** h('tag.class', {attr}, ...children): children are nodes or text; text is never parsed as HTML. */
+function h(spec, attrs, ...kids) {
+  const [tag, ...cls] = spec.split('.');
+  const el = document.createElement(tag);
+  if (cls.length) el.className = cls.join(' ');
+  for (const [k, v] of Object.entries(attrs || {})) if (v != null && v !== false) el.setAttribute(k, v === true ? '' : v);
+  for (const k of kids.flat(Infinity)) if (k != null && k !== false) el.append(k.nodeType ? k : document.createTextNode(String(k)));
+  return el;
+}
+const api = async (path) => {
+  const r = await fetch(path, { headers: { Accept: 'application/json' } });
+  if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => ({}))).message || `HTTP ${r.status}`), { status: r.status });
+  return r.json();
+};
+/** Link only to http(s) addresses; anything else is shown as text. */
+const ext = (url) => (/^https?:\/\//i.test(url) ? h('a', { href: url, rel: 'noopener noreferrer nofollow' }, url) : String(url));
+const fmt = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? String(iso) : d.toISOString().replace('T', ' ').replace(/(:\d\d)?\.\d+Z$|Z$/, ' UTC').replace(/ 00:00(:00)? UTC$/, ''); };
+const BADGE = { active: 'b-ok', valid: 'b-ok', verified: 'b-ok', suspended: 'b-warn', not_valid_yet: 'b-warn', issuer_unknown: 'b-warn', cancelled: 'b-bad', revoked: 'b-bad', failed: 'b-bad', historic: 'b-off', expired: 'b-off' };
+const badge = (s, text) => h('span.badge.' + (BADGE[s] || 'b-off'), null, (text || String(s)).replace(/_/g, ' '));
+const nameOf = (w) => w.tradeName || (w.legalPerson && w.legalPerson.legalName[0]) || (w.naturalPerson && [w.naturalPerson.givenName, w.naturalPerson.familyName].filter(Boolean).join(' ')) || w.wrpId;
+const langPick = (list) => { const l = list || []; const p = l.find((x) => x.lang === (navigator.language || 'en').slice(0, 2)) || l.find((x) => x.lang === 'en') || l[0]; return p ? p.content : ''; };
+const row = (label, value) => (value == null || value === '' || (Array.isArray(value) && !value.length) ? [] : [h('dt', null, label), h('dd', null, value)]);
+const lines = (arr, f = (x) => x) => (arr && arr.length ? h('ul.plain', null, arr.map((x) => h('li', null, f(x)))) : null);
+
+/* ---------- list ---------- */
+let listState = { q: '', status: '', items: [], next: null, total: 0 };
+async function loadList(reset) {
+  const p = new URLSearchParams({ limit: '50' });
+  if (listState.q) p.set('q', listState.q);
+  if (listState.status) p.set('status', listState.status);
+  if (!reset && listState.next) p.set('cursor', listState.next);
+  const page = await api('wrp?' + p);
+  listState.items = reset ? page.data : listState.items.concat(page.data);
+  listState.next = page.pagination.next_cursor || null;
+  listState.total = page.summary.matched_wrp_count;
+  listState.snapshot = page.snapshot;
+}
+function renderList() {
+  const s = listState;
+  const input = h('input', { type: 'search', name: 'q', value: s.q, placeholder: 'Name, identifier, purpose …', 'aria-label': 'Search' });
+  const select = h('select', { name: 'status', 'aria-label': 'Status' }, [['', 'Any status'], ['active', 'Active'], ['suspended', 'Suspended'], ['cancelled', 'Cancelled']].map(([v, t]) => h('option', { value: v, selected: v === s.status }, t)));
+  const form = h('form.search', { role: 'search' }, input, select, h('button.primary', { type: 'submit' }, 'Search'));
+  form.addEventListener('submit', (e) => { e.preventDefault(); location.hash = '#/?' + new URLSearchParams({ q: input.value.trim(), status: select.value }); });
+  const more = s.next ? h('button', { type: 'button' }, 'Show more') : null;
+  if (more) more.addEventListener('click', async () => { more.disabled = true; await loadList(false).catch(showError); renderList(); });
+  main.replaceChildren(
+    form,
+    h('p.meta', null, `${s.total} wallet-relying part${s.total === 1 ? 'y' : 'ies'}`, s.snapshot ? ` · register state ${s.snapshot.as_of_sequence}` : ''),
+    s.items.length
+      ? h('ul.list', null, s.items.map((w) => h('li', null, h('a', { href: '#/wrp/' + encodeURIComponent(w.wrpId) },
+          h('div.grow', null, h('div.name', null, nameOf(w)), h('div.meta.mono', null, w.wrpId)),
+          h('span.meta', null, `${w.intendedUses.length} use${w.intendedUses.length === 1 ? '' : 's'} · ${w.certificates.length} cert.`),
+          badge(w.status)))))
+      : h('p', null, 'No wallet-relying party matches.'),
+    more);
+}
+
+/* ---------- detail ---------- */
+function verification(v) {
+  if (!v) return null;
+  const text = { verified: 'signature verified', failed: 'signature not valid', issuer_unknown: 'issuer unknown' }[v.result];
+  const b = badge(v.result, text);
+  b.title = [v.reason, v.issuer && 'Issuer: ' + v.issuer, v.subjectMatchesWrp ? null : 'The certificate names another subject'].filter(Boolean).join('\n');
+  return [b, v.subjectMatchesWrp ? null : [' ', badge('failed', 'other subject')]];
+}
+function renderWrp(w, snapshot) {
+  const src = w.x_source;
+  const uncert = src ? src.intendedUses.filter((u) => !u.certificateBacked) : [];
+  const svc = w.services || [];
+  main.replaceChildren(
+    h('p', null, h('a', { href: '#/' }, '← All wallet-relying parties')),
+    h('h1.title', null, nameOf(w)),
+    h('p', null, badge(w.status), ' ', h('span.meta.mono', null, w.wrpId)),
+    h('section.card', null, h('h2', null, 'Registration'), h('dl', null,
+      row('Legal name', w.legalPerson && lines(w.legalPerson.legalName)),
+      row('Trade name', w.tradeName),
+      row('Country', w.country),
+      row('Public sector body', w.isPSB ? 'Yes' : 'No'),
+      row('Identifiers', lines(w.identifier, (i) => [h('span.mono', null, i.semanticIdentifier), i.officialRecord ? ` · ${[i.officialRecord.register, i.officialRecord.authority, i.officialRecord.reference].filter(Boolean).join(', ')}` : ''])),
+      row('Entitlements', lines(w.entitlements, (e) => h('span.mono', null, e))),
+      row('Website', lines(w.infoURI, ext)),
+      row('Support', lines([...(w.supportURI || []).map(ext), ...(w.email || []), ...(w.phone || [])])),
+      row('Supervisory authority', w.supervisoryAuthority && lines([w.supervisoryAuthority.name, ...(w.supervisoryAuthority.formURI || []).map(ext), ...(w.supervisoryAuthority.email || []), ...(w.supervisoryAuthority.phone || [])].filter(Boolean))),
+      row('Known since', src && src.earliestKnownAt ? [fmt(src.earliestKnownAt), h('span.meta', null, ' (earliest date in the source data)')] : null),
+      row('First seen here', fmt(w.firstRegisteredAt)),
+      row('Last change', [fmt(w.lastUpdatedAt), h('span.meta', null, ` (event ${w.lastSequenceNumber})`)]))),
+    svc.length ? h('section.card', null, h('h2', null, svc.length === 1 ? 'Service' : 'Services'), svc.map((s) => h('div.item', null,
+      h('h3', null, s.serviceTradeName, badge(s.status)),
+      h('p', null, langPick(s.srvDescription)),
+      s.providesAttestations.length ? h('dl', null, row('Issues attestations', lines(s.providesAttestations, (p) => [h('span.mono', null, p.type), ` (${p.format})`]))) : null))) : null,
+    h('section.card', null, h('h2', null, `Intended uses (${w.intendedUses.length})`),
+      w.intendedUses.length ? w.intendedUses.map((u) => h('div.item', null,
+        h('h3', null, langPick(u.purpose) || u.intendedUseIdentifier, badge(u.status)),
+        h('dl', null,
+          row('Identifier', h('span.mono', null, u.intendedUseIdentifier)),
+          row('Requested data', lines(u.credentials, (c) => [h('span.mono', null, (c.meta.vct_values || [c.meta.doctype_value]).join(', ')), ` (${c.format})`, c.claims.length ? ': ' + c.claims.map((cl) => cl.normalizedPath).join(', ') : ''])),
+          row('Privacy policy', lines(u.privacyPolicy, (p) => ext(p.policyURI))),
+          row('Created', u.x_source && u.x_source.createdAt ? fmt(u.x_source.createdAt) : null),
+          row('First seen here', fmt(u.firstRegisteredAt)),
+          row('Ended', u.revokedAt || (u.x_source && u.x_source.revocationDate && fmt(u.x_source.revocationDate)))))) : h('p.meta', null, 'None with a registration certificate.'),
+      uncert.length ? [h('h2', { style: 'margin-top:16px' }, `Without registration certificate (${uncert.length})`),
+        h('p.meta', null, 'Listed by the source register, but no registration certificate was published for them.'),
+        uncert.map((u) => h('div.item', null, h('h3', null, langPick(u.purpose) || u.intendedUseId, badge(u.status === 'active' ? 'active' : 'historic', u.status)),
+          h('dl', null, row('Identifier', h('span.mono', null, u.intendedUseId)), row('Privacy policy', u.privacyPolicy && ext(u.privacyPolicy)), row('Created', u.createdAt && fmt(u.createdAt)))))] : null),
+    h('section.card', null, h('h2', null, `Certificates (${w.certificates.length})`),
+      w.certificates.length ? h('div.tablewrap', null, h('table', null,
+        h('thead', null, h('tr', null, ['Type', 'Status', 'Valid from', 'Valid until', 'Check', 'Fingerprint'].map((t) => h('th', { scope: 'col' }, t)))),
+        h('tbody', null, w.certificates.map((c) => h('tr', null,
+          h('td', null, c.certificateType === 'access_certificate' ? 'Access' : 'Registration'),
+          h('td', null, badge(c.status), c.revokedAt ? h('div.meta', null, `${fmt(c.revokedAt)}${c.revocationReason ? ', ' + c.revocationReason.replace(/_/g, ' ') : ''}`) : null),
+          h('td', null, fmt(c.validFrom)), h('td', null, c.validUntil ? fmt(c.validUntil) : '–'),
+          h('td', null, verification(c.x_verification)),
+          h('td', null, h('a.mono', { href: raw('x/certificates/' + encodeURIComponent(c.certificateFingerprint)), title: c.certificateFingerprint }, c.certificateFingerprint.slice(8, 24) + '…'))))))) : h('p.meta', null, 'None.')),
+    h('section.card', null, h('h2', null, 'Data'), h('ul.plain', null,
+      h('li', null, h('a', { href: raw('wrp/' + encodeURIComponent(w.wrpId)) }, 'This entry as JSON')),
+      h('li', null, h('a', { href: raw('certificate-events?limit=500&wrp_id=' + encodeURIComponent(w.wrpId)) }, 'Its events in the log')),
+      h('li', null, h('a', { href: 'x/feed.atom?wrp_id=' + encodeURIComponent(w.wrpId) }, 'Feed of its events'))),
+      h('p.meta', null, `${w.registrationRecords.length} registration record${w.registrationRecords.length === 1 ? '' : 's'} · register state ${snapshot.as_of_sequence}, evaluated ${fmt(snapshot.evaluated_at)}`)));
+  document.title = nameOf(w) + ' – Register of wallet-relying parties';
+}
+
+/* ---------- JSON of an API resource ---------- */
+// A link to the API itself would be answered with a signed statement, which a browser only offers to save.
+const raw = (path) => '#/raw/' + encodeURIComponent(path);
+async function renderRaw(path) {
+  if (!/^(wrp\/|x\/certificates\/|certificate-events\?)/.test(path) || path.includes('..')) throw Object.assign(new Error('Not found'), { status: 404 });
+  const data = await api(path);
+  const back = h('a', { href: '#/' }, '← Back');
+  back.addEventListener('click', (e) => { if (history.length > 1) { e.preventDefault(); history.back(); } });
+  main.replaceChildren(h('p', null, back), h('p.meta', null, 'GET ', h('code', null, '/' + path), ' with ', h('code', null, 'Accept: application/json'), '. Without that header the API answers with a signed statement.'),
+    h('section.card', null, h('pre.mono', { style: 'margin:0;white-space:pre-wrap', tabindex: '0' }, JSON.stringify(data, null, 2))));
+}
+
+/* ---------- routing ---------- */
+function showError(e) { main.replaceChildren(h('p', null, h('a', { href: '#/' }, '← All wallet-relying parties')), h('p.error', { role: 'alert' }, e.status === 404 ? 'Not found in the register.' : 'Could not load the data: ' + e.message)); }
+async function route() {
+  const hash = location.hash.slice(1) || '/';
+  try {
+    const m = /^\/wrp\/(.+)$/.exec(hash);
+    const j = /^\/raw\/(.+)$/.exec(hash);
+    if (j) {
+      await renderRaw(decodeURIComponent(j[1]));
+      window.scrollTo(0, 0);
+    } else if (m) {
+      main.replaceChildren(h('p.meta', null, 'Loading …'));
+      const r = await api('wrp/' + m[1]);
+      renderWrp(r.data, r.snapshot);
+      window.scrollTo(0, 0);
+    } else {
+      const p = new URLSearchParams(hash.split('?')[1] || '');
+      listState = { q: p.get('q') || '', status: p.get('status') || '', items: [], next: null, total: 0 };
+      document.title = 'Register of wallet-relying parties';
+      await loadList(true);
+      renderList();
+    }
+  } catch (e) { showError(e); }
+}
+window.addEventListener('hashchange', route);
+route();
+api('.well-known/registrar-api').then((d) => {
+  if (!d.x_mirror) return;
+  const n = document.getElementById('notice');
+  n.firstElementChild.textContent = d.x_mirror.notice + (d.x_mirror.source_snapshot_at ? ` Source data as of ${fmt(d.x_mirror.source_snapshot_at)}.` : '');
+  n.hidden = false;
+}).catch(() => {});
+</script>
+</body>
+</html>

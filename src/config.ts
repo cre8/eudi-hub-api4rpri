@@ -36,6 +36,10 @@ export interface AppConfig {
   cancelAfterSnapshots: number;
   /** A snapshot is refused when more than this share (percent, but at least one WRP) of the registered WRPs is absent from it. */
   maxMissingPercent: number;
+  /** Where the source register publishes its CA certificates (PEM or DER). */
+  sourceCaUrls: string[];
+  /** Optional PEM bundle with CA certificates of the source register. */
+  sourceCaPath?: string;
   /** Optional externally issued signing material (PEM files). */
   signingKeyPath?: string;
   signingChainPath?: string;
@@ -68,6 +72,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     mirrorOperator: env.MIRROR_OPERATOR || undefined,
     cancelAfterSnapshots: int('CANCEL_AFTER_SNAPSHOTS', 3, 1, 1000),
     maxMissingPercent: int('MAX_MISSING_PERCENT', 10, 0, 100),
+    sourceCaUrls: (
+      env.SOURCE_CA_URLS ??
+      'https://eudi-hub.gov.de/trust/root.pem,https://eudi-hub.gov.de/trust/access-certificates.pem,https://eudi-hub.gov.de/trust/registration-certificates.pem'
+    )
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+    sourceCaPath: env.SOURCE_CA_PATH || undefined,
     signingKeyPath: env.SIGNING_KEY_PATH || undefined,
     signingChainPath: env.SIGNING_CHAIN_PATH || undefined,
     trustAnchorPath: env.TRUST_ANCHOR_PATH || undefined,

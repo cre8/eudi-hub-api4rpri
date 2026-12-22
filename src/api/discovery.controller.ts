@@ -34,6 +34,162 @@ export function mirrorInfo(cfg: AppConfig, sync?: { hubSyncedAt?: string | null;
   };
 }
 
+/** Describes the resources and members that are not part of EN 319 486 (paths under /x, members x_*). */
+function addExtensions(doc: Record<string, any>): void {
+  const s = doc.components.schemas;
+  const NOT_EN = 'Not part of EN 319 486.';
+  const stateParams = [
+    { name: 'as_of_sequence', in: 'query', schema: { type: 'string', pattern: '^[0-9]+$' }, description: 'Register state, as for /wrp.' },
+    { name: 'evaluated_at', in: 'query', schema: { type: 'string', format: 'date-time' }, description: 'Register state, as for /wrp.' },
+  ];
+  const json = (schema: Record<string, unknown>, description: string) => ({
+    '200': { description, content: { 'application/json': { schema }, 'application/jwt': { schema: { type: 'string' } } } },
+  });
+  s.XCertificateVerification = {
+    type: 'object',
+    description: `${NOT_EN} Check of a certificate against the CA certificates of the source register (/x/source-ca.pem). Covers signatures only; period of validity and revocation are in the certificate status.`,
+    required: ['result', 'subjectMatchesWrp'],
+    properties: {
+      result: { type: 'string', enum: ['verified', 'failed', 'issuer_unknown'], description: 'verified: signed by a CA of the source. failed: a signature is not valid. issuer_unknown: no CA certificate to check against.' },
+      reason: { type: 'string' },
+      issuer: { type: 'string', description: 'Distinguished name of the issuing CA.' },
+      signer: { type: 'string', description: 'Registration certificates: subject of the certificate that signed the JWT.' },
+      issuerCertificateFingerprint: { type: 'string' },
+      subjectMatchesWrp: { type: 'boolean', description: 'The certificate names the WRP it is published for.' },
+    },
+  };
+  s.XSourceIntendedUse = {
+    type: 'object',
+    description: `${NOT_EN} An intended use as the source register lists it.`,
+    required: ['intendedUseId', 'status', 'purpose', 'requestedCredentials'],
+    properties: {
+      intendedUseId: { type: 'string' },
+      status: { type: 'string' },
+      createdAt: { type: 'string', format: 'date-time' },
+      revocationDate: { type: 'string', format: 'date-time' },
+      purpose: { type: 'array', items: { type: 'object', properties: { lang: { type: 'string' }, content: { type: 'string' } } } },
+      privacyPolicy: { type: 'string' },
+      requestedCredentials: { type: 'array', items: {} },
+      certificateBacked: { type: 'boolean', description: 'A registration certificate for this intended use is published; it is then also in intendedUses.' },
+    },
+  };
+  s.XSourceWrp = {
+    type: 'object',
+    description: `${NOT_EN} Data of the source register that the WRP data model has no element for.`,
+    required: ['id', 'intendedUses', 'providedAttestations'],
+    properties: {
+      id: { type: 'string', description: 'Identifier of the WRP in the source API.' },
+      earliestKnownAt: { type: 'string', format: 'date-time', description: 'Earliest time the source data carries for this WRP (creation of an intended use or provided attestation, start of validity of a certificate). The WRP was registered no later than this; firstRegisteredAt is when this API first saw it.' },
+      intendedUses: { type: 'array', items: { $ref: '#/components/schemas/XSourceIntendedUse' }, description: 'All intended uses of the source, also those without a registration certificate.' },
+      providedAttestations: { type: 'array', items: { type: 'object', properties: { format: { type: 'string' }, meta: { type: 'object' }, createdAt: { type: 'string', format: 'date-time' } } } },
+    },
+  };
+  const put = (name: string, prop: string, schema: Record<string, unknown>) => {
+    if (s[name]?.properties) s[name].properties[prop] = schema;
+  };
+  for (const n of ['WalletRelyingParty', 'RegistrationRecord']) put(n, 'x_source', { $ref: '#/components/schemas/XSourceWrp' });
+  put('Certificate', 'x_verification', { $ref: '#/components/schemas/XCertificateVerification' });
+  put('IntendedUse', 'x_source', {
+    type: 'object',
+    description: `${NOT_EN} What the source register says about this intended use.`,
+    properties: { status: { type: 'string' }, createdAt: { type: 'string', format: 'date-time' }, revocationDate: { type: 'string', format: 'date-time' } },
+  });
+  put('DiscoveryDocument', 'x_extensions', { type: 'object', description: `${NOT_EN} URLs of the resources under /x and of the page for people.`, additionalProperties: { type: 'string' } });
+
+  const tags = ['Extensions (not part of EN 319 486)'];
+  doc.paths['/x/certificates/{id}'] = {
+    get: {
+      tags,
+      operationId: 'xGetCertificate',
+      summary: 'Find the WRP, status and events of a certificate',
+      description: `${NOT_EN} For a client that has a certificate and not a wrpId.`,
+      parameters: [
+        { name: 'id', in: 'path', required: true, schema: { type: 'string' }, description: 'Fingerprint of the certificate: as published (`sha-256:<hex>`), the bare hex value, or base64url as in `x5t#S256`. For a registration certificate also its `jti`.' },
+        ...stateParams,
+      ],
+      responses: {
+        ...json({
+          type: 'object',
+          required: ['snapshot', 'data'],
+          properties: {
+            snapshot: { $ref: '#/components/schemas/Snapshot' },
+            data: {
+              type: 'object',
+              required: ['certificate', 'wrp', 'events'],
+              properties: {
+                certificate: { $ref: '#/components/schemas/Certificate' },
+                wrp: { type: 'object', description: 'wrpId, names, country, status, registryURI and links of the WRP.' },
+                intendedUse: { $ref: '#/components/schemas/IntendedUse' },
+                events: { type: 'object', properties: { issued: { $ref: '#/components/schemas/Event' }, revoked: { $ref: '#/components/schemas/Event' } } },
+              },
+            },
+          },
+        }, 'The certificate in the register state'),
+        '404': { description: 'No such certificate in the register state' },
+      },
+    },
+  };
+  doc.paths['/x/export'] = {
+    get: {
+      tags,
+      operationId: 'xExport',
+      summary: 'Files of a whole register state',
+      description: `${NOT_EN} Lists the files of a register state with URL, size and SHA-256. As a signed statement (application/jwt) it vouches for the files.`,
+      parameters: stateParams,
+      responses: json({
+        type: 'object',
+        required: ['snapshot', 'files'],
+        properties: {
+          snapshot: { $ref: '#/components/schemas/Snapshot' },
+          files: { type: 'array', items: { type: 'object', required: ['name', 'url', 'media_type', 'records', 'bytes', 'sha256'], properties: { name: { type: 'string' }, description: { type: 'string' }, url: { type: 'string', format: 'uri' }, media_type: { type: 'string' }, records: { type: 'integer' }, bytes: { type: 'integer' }, sha256: { type: 'string' } } } },
+        },
+      }, 'The files'),
+    },
+  };
+  doc.paths['/x/export/wrp.jsonl'] = {
+    get: {
+      tags,
+      operationId: 'xExportWrps',
+      summary: 'Every WRP of a register state as JSON Lines',
+      description: `${NOT_EN} One WalletRelyingParty per line, ordered by wrpId. The URL in /x/export names a fixed register state, whose file never changes.`,
+      parameters: stateParams,
+      responses: { '200': { description: 'JSON Lines', content: { 'application/x-ndjson': { schema: { type: 'string' } } } } },
+    },
+  };
+  doc.paths['/x/events/stream'] = {
+    get: {
+      tags,
+      operationId: 'xEventStream',
+      summary: 'New events as they are published (Server-Sent Events)',
+      description: `${NOT_EN} Each message has the sequence number as \`id\`, the event type as \`event\` and the event (as in /certificate-events) as \`data\`. Without a starting point only new events are sent. A client that reconnects with \`Last-Event-ID\` receives everything after it.`,
+      parameters: [
+        { name: 'after_sequence', in: 'query', schema: { type: 'string', pattern: '^[0-9]+$' }, description: 'Send the events after this sequence number first (0: the whole log).' },
+        { name: 'Last-Event-ID', in: 'header', schema: { type: 'string' }, description: 'Sequence number of the last event received.' },
+      ],
+      responses: { '200': { description: 'Event stream', content: { 'text/event-stream': { schema: { type: 'string' } } } }, '503': { description: 'Too many open streams' } },
+    },
+  };
+  doc.paths['/x/feed.atom'] = {
+    get: {
+      tags,
+      operationId: 'xFeed',
+      summary: 'The latest 50 events as an Atom feed',
+      description: NOT_EN,
+      parameters: [{ name: 'wrp_id', in: 'query', schema: { type: 'string' }, description: 'Only the events of this WRP.' }],
+      responses: { '200': { description: 'Atom feed', content: { 'application/atom+xml': { schema: { type: 'string' } } } } },
+    },
+  };
+  doc.paths['/x/source-ca.pem'] = {
+    get: {
+      tags,
+      operationId: 'xSourceCa',
+      summary: 'CA certificates of the source register',
+      description: `${NOT_EN} The CA certificates that x_verification was checked against, as a PEM bundle.`,
+      responses: { '200': { description: 'PEM bundle', content: { 'application/x-pem-file': { schema: { type: 'string' } } } } },
+    },
+  };
+}
+
 function instanceDocument(cfg: AppConfig): Record<string, any> {
   const baseUrl = cfg.publicBaseUrl;
   const file = path.join(__dirname, '..', '..', 'assets', 'api4rpri.yaml');
@@ -71,6 +227,7 @@ function instanceDocument(cfg: AppConfig): Record<string, any> {
     sb.actsFor = sb.servedWRPServices;
     delete sb.servedWRPServices;
   }
+  addExtensions(doc);
   // PRO-B.2-04
   for (const ops of Object.values<any>(doc.paths)) for (const op of Object.values<any>(ops)) if (op && typeof op === 'object' && op.responses) op.security = [];
   return doc;
@@ -119,6 +276,15 @@ export class DiscoveryController {
     };
     if (this.cfg.humanReadableRegistryUrl) body.human_readable_registry_url = this.cfg.humanReadableRegistryUrl;
     if (this.cfg.mirror) body.x_mirror = mirrorInfo(this.cfg, this.sync.status());
+    // Resources that are not part of EN 319 486.
+    body.x_extensions = {
+      certificate_lookup_uri: `${b}/x/certificates/{fingerprint_or_jti}`,
+      export_uri: `${b}/x/export`,
+      event_stream_uri: `${b}/x/events/stream`,
+      feed_uri: `${b}/x/feed.atom`,
+      source_ca_uri: `${b}/x/source-ca.pem`,
+      ui_uri: `${b}/ui`,
+    };
     res.setHeader('Cache-Control', 'public, max-age=60');
     res.status(200).type('application/json').send(JSON.stringify(body));
   }
@@ -135,7 +301,9 @@ export class DiscoveryController {
     res.type('application/json').send(JSON.stringify(this.doc));
   }
 
-  /** Human-readable documentation (PRO-5.1.2-04), rendered from the instance document. */
+  /** Human-readable documentation (PRO-5.1.2-04), rendered from the instance document.
+   * Redoc is pinned: its "latest" bundle moved to 3.x, which does not run as a plain script.
+   */
   @Get('docs')
   docs(@Res() res: Response): void {
     res.type('text/html').send(`<!DOCTYPE html>
@@ -146,7 +314,7 @@ export class DiscoveryController {
         ? `<p role="note" style="margin:0;padding:12px 16px;background:#fff3cd;border-bottom:1px solid #e0c36a;font:14px/1.4 system-ui,sans-serif">${MIRROR_NOTICE}</p>`
         : ''
     }<redoc spec-url="openapi.json"></redoc>
-<script src="https://cdn.redoc.ly/redoc/latest/bundles/redoc.standalone.js"></script></body></html>`);
+<script src="https://cdn.redoc.ly/redoc/v2.5.0/bundles/redoc.standalone.js"></script></body></html>`);
   }
 
   /** Trust anchor of signed statements and registration records (certificate_authority_uri). */
@@ -167,9 +335,11 @@ export class DiscoveryController {
     res.json({ log_head_sequence: String(this.log.head), mirror: this.cfg.mirror, sync: this.sync.status() });
   }
 
+  /** People are sent to the page, programs to the discovery document. */
   @Get()
   root(@Req() req: Request, @Res() res: Response): void {
-    res.redirect(302, `${req.baseUrl}/.well-known/registrar-api`);
+    res.setHeader('Vary', 'Accept');
+    res.redirect(302, `${req.baseUrl}${req.accepts(['application/json', 'text/html']) === 'text/html' ? '/ui' : '/.well-known/registrar-api'}`);
   }
 }
 

@@ -5,6 +5,7 @@ import { b64urlJson, isoMs, sha256Hex } from '../common/util';
 import { EventLogService } from '../log/event-log.service';
 import { RULES_VERSION, RegisterState, deriveRegister, validityBoundaries } from './derive';
 import { Query } from '../api/query';
+import { SourceTrustService } from '../hub/source-trust.service';
 
 const MIN_T = Date.parse('1970-01-01T00:00:00Z');
 const MAX_T = Date.parse('9999-12-31T23:59:59.999Z');
@@ -35,7 +36,10 @@ export class RegisterService {
   private cache = new Map<string, RegisterState>();
   private boundaryCache?: { n: number; b: number[] };
 
-  constructor(private readonly log: EventLogService) {}
+  constructor(
+    private readonly log: EventLogService,
+    private readonly trust: SourceTrustService,
+  ) {}
 
   private boundaries(n: number): number[] {
     if (this.boundaryCache?.n !== n) this.boundaryCache = { n, b: validityBoundaries(this.log.upTo(n)) };
@@ -63,10 +67,10 @@ export class RegisterService {
   }
 
   get(n: number, evaluatedAt: string): RegisterState {
-    const key = `${n}|${evaluatedAt}`;
+    const key = `${n}|${evaluatedAt}|${this.trust.version}`;
     let s = this.cache.get(key);
     if (!s) {
-      s = deriveRegister(this.log.upTo(n), evaluatedAt);
+      s = deriveRegister(this.log.upTo(n), evaluatedAt, (c, wrpId) => this.trust.verify(c, wrpId));
       if (this.cache.size >= 64) this.cache.delete(this.cache.keys().next().value!);
       this.cache.set(key, s);
     } else {

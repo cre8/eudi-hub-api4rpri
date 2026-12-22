@@ -9,8 +9,9 @@ OpenAPI document `api4rpri.yaml` 0.0.6 (`assets/api4rpri.yaml`).
 npm install
 npm run build
 PORT=3486 PUBLIC_BASE_URL=http://localhost:3486 npm start
-BASE=http://localhost:3486 node test/e2e.mjs   # 116 checks against a running instance
+BASE=http://localhost:3486 node test/e2e.mjs   # about 160 checks against a running instance
 node test/sync.mjs                             # sync guards against a fake hub
+node test/verify.mjs                           # verification helper against the service's Merkle tree
 ```
 
 ## Deployment (rootless Podman + Quadlet, behind Traefik)
@@ -83,6 +84,8 @@ The event log is written so that a crash, a kill or a full disk never leaves it 
 | `CANCEL_AFTER_SNAPSHOTS` | `3` | A WRP is recorded as cancelled after it was absent from this many hub snapshots in a row |
 | `MAX_MISSING_PERCENT` | `10` | A hub snapshot is refused when more than this share of the registered WRPs (but at least one) is absent from it |
 | `DEFAULT_SERVICE_IDENTIFIER` | `default` | `serviceIdentifier` of the one service built per WRP |
+| `SOURCE_CA_URLS` | the hub's `root.pem`, `access-certificates.pem` and `registration-certificates.pem` under `https://eudi-hub.gov.de/trust/` | Comma-separated URLs of the CA certificates of the source (PEM or DER), read at every sync and kept in `DATA_DIR/source-ca.pem`. Empty: none are read |
+| `SOURCE_CA_PATH` | – | PEM bundle with further CA certificates of the source |
 | `SIGNING_KEY_PATH`, `SIGNING_CHAIN_PATH`, `TRUST_ANCHOR_PATH` | – | PEM files of a real signing key; otherwise a local trust anchor and signing certificate are generated in `DATA_DIR/keys` |
 
 ## How it works
@@ -124,6 +127,45 @@ Unless `OPERATED_FOR_REGISTRAR=true`, the service says that it is not the regist
 
 Registration records are unchanged (their content is what the change detection compares). The host name is not covered: `registrar.eudi-wallet.dev` still reads like a registrar.
 
+## Extensions
+
+None of this is part of EN 319 486. Resources are under `/x`, members are named `x_…`, and all of it is described in the instance OpenAPI document (`/openapi.yaml`, tag "Extensions"). The discovery document lists the URLs in `x_extensions`.
+
+| What | Where |
+|---|---|
+| **Lookup by certificate** | `GET /x/certificates/{id}` returns the certificate with its status, the WRP, the intended use and the issue and revocation events. `id` is the fingerprint (`sha-256:<hex>`, bare hex, or base64url as in `x5t#S256`) or the `jti` of a registration certificate. Takes `as_of_sequence` / `evaluated_at` and is available as a signed statement, like `/wrp` |
+| **Dates and intended uses of the hub** | `x_source` in every WRP: the hub's `id`, `earliestKnownAt`, and the hub's own list of intended uses with `createdAt`, `revocationDate`, `status` and `certificateBacked`. `x_source` in an intended use has the hub's `createdAt`, `status` and `revocationDate` for it |
+| **Certificate check** | `x_verification` in every certificate: `verified`, `failed` or `issuer_unknown`, the issuing CA, and `subjectMatchesWrp`. The CA certificates used are at `/x/source-ca.pem` |
+| **Download** | `GET /x/export` lists the files of a register state with URL, size and SHA-256; as a signed statement it vouches for them. `wrp.jsonl` has one WRP per line. The URL names a fixed state, so the file never changes |
+| **Event stream** | `GET /x/events/stream` (Server-Sent Events): new events as they are published. `after_sequence` or `Last-Event-ID` replays everything after a sequence number, so a client that reconnects misses nothing |
+| **Feed** | `GET /x/feed.atom`: the latest 50 events, optionally `?wrp_id=` |
+| **Page for people** | `/ui`: search, and one page per WRP with its registration, intended uses and certificates. A browser that opens `/` is sent there |
+| **Verification helper** | `tools/api4rpri-verify.mjs`, see below |
+
+How the hub data gets there:
+
+- **`x_source` is part of the registration record**, so it is in the log and every earlier state has it. A change of the hub's intended uses is therefore a new record. The first sync after an upgrade from a version without `x_source` writes one new record per WRP.
+- **`earliestKnownAt`** is the earliest time the hub data carries for the WRP: creation of an intended use or provided attestation, or the start of validity of a certificate. The hub publishes no registration date, so this is an upper bound: the WRP was registered no later. `firstRegisteredAt` stays the time this service first saw it.
+- **`x_verification` covers signatures only**: that an access certificate was issued by one of the hub's CAs, and that a registration certificate was signed with a certificate one of them issued. Period of validity and revocation are in `status`. CA certificates are only ever added, so a result can change from `issuer_unknown` to `verified` and never back. The CA certificates are read from the hub's website over TLS; this is the same trust as reading the register data from the hub.
+- **There are no webhooks.** The API is read-only (API-5.1.1-05), and a webhook needs a way to register one.
+
+### Verification helper
+
+`tools/api4rpri-verify.mjs` checks what the API serves without trusting the server. It needs Node.js 22 and nothing else, and its functions can be imported (`Api4rpri`, `verifyJws`, `merkleRoot`, `rootFromInclusion`, `consistent`).
+
+```bash
+node tools/api4rpri-verify.mjs https://registrar.eudi-wallet.dev audit --state head.json
+```
+
+| Command | Checks |
+|---|---|
+| `statement <path>` | signature and certificate chain of a signed statement, and that it answers the request made |
+| `event <sequence>` | that the event is in the log: inclusion proof against the signed tree head |
+| `audit` | reads the whole log, recomputes the root and compares it with the signed tree head; checks every registration record; with `--state <file>` also that the log only grew since the last run (consistency proof). Run regularly, this is a monitor of the log |
+| `certificate <id>` | looks a certificate up and checks the signed answer |
+
+Without `--trust-anchor <file>` the trust anchor is read from the server itself, which shows only that the answers are consistent. Pin the trust anchor to check who signed.
+
 ## Mapping of hub data
 
 | EN 319 486 | EUDI Hub |
@@ -142,9 +184,9 @@ Registration records are unchanged (their content is what the change detection c
 ## Limits
 
 - **Signatures are the middleware's, not the registrar's.** Registration records and signed statements are signed with the middleware key. Statements made by this mirror are evidence of what the mirror published, not of what the registrar decided. Configure `SIGNING_*` with a key of the registrar, or of a party acting on its behalf (API-5.2-14), for anything beyond testing.
-- **History starts with the first sync.** `published_at`, `firstRegisteredAt`, `createdAt` etc. are the times the middleware observed the data. Changes that happen between two hub snapshots are seen only as their net effect.
+- **History starts with the first sync.** `published_at`, `firstRegisteredAt`, `createdAt` etc. are the times the middleware observed the data. Changes that happen between two hub snapshots are seen only as their net effect. The dates the hub does publish are in `x_source` (see Extensions).
 - **`registryURI` differs from the certificates.** The registration certificates name `https://eudi-hub.gov.de` (some name `https://eudi-hub.de`), while API-5.1.3-03 makes this API's base URL the register identifier.
-- 3 hub intended uses without a registration certificate do not appear (Annex C derives intended uses from certificates only). 23 registration certificates without `intended_use_id` state no intended use.
+- 3 hub intended uses without a registration certificate are not in `intendedUses` or `/intended-uses` (Annex C derives intended uses from certificates only). They are in `x_source.intendedUses` with `certificateBacked: false`. 23 registration certificates without `intended_use_id` state no intended use.
 - One service per WRP, because the hub has no service concept.
 - Partial matching approximates Unicode full case folding with upper- then lower-casing (handles ß → ss).
 - TLS 1.3 (PRO-5.8-02) is enforced by Traefik (see Server prerequisites); rate limiting is left to the reverse proxy.
