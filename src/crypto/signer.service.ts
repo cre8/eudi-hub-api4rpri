@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import * as fs from 'node:fs';
+import { writeFileAtomic } from '../common/durable';
 import * as path from 'node:path';
 import {
   KeyObject,
@@ -112,9 +113,10 @@ export class SignerService {
     });
     const pkcs8 = Buffer.from(await crypto.subtle.exportKey('pkcs8', sKeys.privateKey));
     const keyPem = `-----BEGIN PRIVATE KEY-----\n${pkcs8.toString('base64').match(/.{1,64}/g)!.join('\n')}\n-----END PRIVATE KEY-----\n`;
-    fs.writeFileSync(files.key, keyPem, { mode: 0o600 });
-    fs.writeFileSync(files.chain, signer.toString('pem') + '\n');
-    fs.writeFileSync(files.ta, ca.toString('pem') + '\n');
+    // The key goes last: its presence means the set is complete (loadOrCreateLocal checks for it).
+    writeFileAtomic(files.ta, ca.toString('pem') + '\n');
+    writeFileAtomic(files.chain, signer.toString('pem') + '\n');
+    writeFileAtomic(files.key, keyPem, 0o600);
   }
 
   /** JAdES B-B compact JWS as profiled in API-5.2-01 to API-5.2-06. */

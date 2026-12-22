@@ -64,6 +64,10 @@ Update to the latest image: `podman auto-update` (or enable `systemctl --user en
 
 Tested in a rootless Podman VM with this layout, Traefik v2.11 and these units: the container becomes healthy, all 113 e2e checks pass through Traefik, and a restart keeps `log_id` and the events.
 
+### Crash safety
+
+The event log is written so that a crash, a kill or a full disk never leaves it half written. Each batch of events (one sync) goes to `events.jsonl` in one write and is flushed to disk; only then does `events.commit.json` (replaced atomically) record the new length, and only then are the events served. At startup everything after the committed length is discarded, so a batch is either complete or absent, and a cut-off line cannot stop the service from starting. Discarded events were never served, and the next sync derives them again. A log written before this change (no commit file) is taken up to its last complete line. `log.json`, `sync.json` and the generated keys are replaced atomically too. `node test/crash.mjs` (also run in CI) checks these cases, including 25 rounds of SIGKILL during appends.
+
 ## Configuration
 
 | Variable | Default | Meaning |

@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
 import * as fs from 'node:fs';
+import { writeFileAtomic } from '../common/durable';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { APP_CONFIG, AppConfig } from '../config';
@@ -116,7 +117,7 @@ export class SyncService implements OnApplicationShutdown {
       this.state.lastError = err instanceof Error ? err.message : String(err);
       this.log.error(`Sync failed: ${this.state.lastError}`);
     }
-    fs.writeFileSync(this.stateFile, JSON.stringify(this.state, null, 2));
+    writeFileAtomic(this.stateFile, JSON.stringify(this.state, null, 2));
   }
 
   private apply(snap: HubSnapshot): number {
