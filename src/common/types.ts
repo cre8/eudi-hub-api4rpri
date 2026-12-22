@@ -1,0 +1,228 @@
+/* Types of the published representation (EN 319 486 draft V0.0.3, Annex A/B). */
+
+export type EventType = 'certificate_issued' | 'certificate_revoked' | 'registration_recorded';
+export type RegistrationStatus = 'active' | 'suspended' | 'cancelled';
+export type RevocationReason =
+  | 'cessation_of_operation'
+  | 'key_compromise'
+  | 'superseded'
+  | 'registration_suspended'
+  | 'registration_cancelled'
+  | 'unspecified';
+
+export interface SignedArtifact {
+  media_type: 'application/pkix-cert' | 'application/jwt';
+  encoded: string;
+}
+
+/** Event of the event log, as published (clause 5.6.1). */
+export interface LogEvent {
+  event_id: string;
+  sequence_number: string;
+  event_type: EventType;
+  published_at: string;
+  wrp_id: string;
+  certificate?: SignedArtifact;
+  certificate_fingerprint?: string;
+  effective_at?: string;
+  revocation_reason?: RevocationReason;
+  registration_record?: SignedArtifact;
+}
+
+export interface MultiLangString {
+  lang: string;
+  content: string;
+}
+
+export interface Policy {
+  policyURI: string;
+  type?: string;
+}
+
+export interface WrpReference {
+  identifier: string;
+  serviceIdentifier?: string;
+  registryURI?: string;
+  name?: string;
+}
+
+export interface OfficialRecord {
+  register: string;
+  authority?: string;
+  country?: string;
+  reference?: string;
+}
+
+export interface Identifier {
+  identifier: string;
+  type?: string;
+  country?: string;
+  typeCode: string;
+  semanticIdentifier: string;
+  officialRecord?: OfficialRecord;
+}
+
+export interface SupervisoryAuthority {
+  name?: string;
+  country?: string;
+  email: string[];
+  phone: string[];
+  formURI: string[];
+}
+
+export interface ProvidedAttestation {
+  format: string;
+  type: string;
+  trustedAuthorities?: unknown[];
+}
+
+export interface WalletRelyingPartyService {
+  serviceIdentifier?: string;
+  serviceTradeName: string;
+  srvDescription: MultiLangString[];
+  supportURI?: string;
+  email?: string;
+  phone?: string;
+  entitlements?: string[];
+  subEntitlements?: string[];
+  intendedUseIds: string[];
+  providesAttestations: ProvidedAttestation[];
+  issuerPolicies?: Policy[];
+  usesIntermediaries?: WrpReference[];
+  isIntermediary?: boolean;
+  actsFor?: WrpReference[];
+  status: 'active' | 'suspended' | 'revoked';
+  createdAt: string;
+  suspendedAt?: string;
+  revokedAt?: string;
+}
+
+/** Payload of a registration record (clause A.2.15). */
+export interface RegistrationRecordPayload {
+  iss: string;
+  iat: number;
+  jti: string;
+  sub: string;
+  registration_status: RegistrationStatus;
+  legalPerson?: { legalName: string[] };
+  naturalPerson?: { givenName?: string; familyName?: string };
+  tradeName?: string;
+  country: string;
+  identifier: Array<{
+    semanticIdentifier: string;
+    identifier?: string;
+    type?: string;
+    country?: string;
+    officialRecord?: OfficialRecord;
+  }>;
+  infoURI?: string[];
+  supportURI: string[];
+  email: string[];
+  phone: string[];
+  services?: WalletRelyingPartyService[];
+  isPSB: boolean;
+  entitlements: string[];
+  subEntitlements: string[];
+  usesIntermediaries: WrpReference[];
+  isIntermediary?: boolean;
+  actsFor?: WrpReference[];
+  supervisoryAuthority?: SupervisoryAuthority;
+  policy?: Policy[];
+  registryURI: string;
+}
+
+export interface Claim {
+  path: Array<string | number | null>;
+  normalizedPath: string;
+  values?: Array<string | number | boolean>;
+}
+
+export interface Credential {
+  format: string;
+  meta: { vct_values?: string[]; doctype_value?: string };
+  claims: Claim[];
+}
+
+export interface IntendedUse {
+  intendedUseIdentifier: string;
+  wrpId: string;
+  status: 'active' | 'historic';
+  purpose: MultiLangString[];
+  privacyPolicy: Policy[];
+  credentials: Credential[];
+  createdAt: string;
+  revokedAt?: string;
+  firstRegisteredAt: string;
+  lastConfirmedAt: string;
+  certificateFingerprints: string[];
+  currentCertificateFingerprints: string[];
+  links: Record<string, string>;
+}
+
+export interface Certificate {
+  certificateType: 'access_certificate' | 'registration_certificate';
+  certificateFingerprint: string;
+  status: 'valid' | 'not_valid_yet' | 'expired' | 'revoked';
+  validFrom: string;
+  validUntil?: string;
+  issuedAt: string;
+  issuedEventId: string;
+  issuedSequenceNumber: string;
+  revokedAt?: string;
+  revokedEventId?: string;
+  revokedSequenceNumber?: string;
+  revocationReason?: RevocationReason;
+  intendedUseIdentifier?: string;
+  tokenId?: string;
+  certificate: { mediaType: string; encoded: string };
+}
+
+export interface RegistrationRecordEntry {
+  recordFingerprint: string;
+  registrationStatus: RegistrationStatus;
+  recordedAt: string;
+  eventId: string;
+  sequenceNumber: string;
+  record: { mediaType: 'application/jwt'; encoded: string };
+}
+
+export interface WalletRelyingParty {
+  wrpId: string;
+  tradeName?: string;
+  legalPerson?: { legalName: string[] };
+  naturalPerson?: { givenName?: string; familyName?: string };
+  country?: string;
+  identifier: Identifier[];
+  infoURI: string[];
+  supportURI: string[];
+  email: string[];
+  phone: string[];
+  services: WalletRelyingPartyService[];
+  entitlements: string[];
+  subEntitlements: string[];
+  isPSB: boolean;
+  usesIntermediaries: WrpReference[];
+  actsFor: WrpReference[];
+  isIntermediary: boolean;
+  supervisoryAuthority?: SupervisoryAuthority;
+  policy?: Policy[];
+  registryURI: string;
+  createdAt: string;
+  revokedAt?: string;
+  status: RegistrationStatus | 'historic';
+  firstRegisteredAt: string;
+  lastUpdatedAt: string;
+  lastSequenceNumber: string;
+  intendedUses: IntendedUse[];
+  certificates: Certificate[];
+  registrationRecords: RegistrationRecordEntry[];
+  links: Record<string, string>;
+}
+
+export interface Snapshot {
+  log_id: string;
+  log_epoch: number;
+  as_of_sequence: string;
+  evaluated_at: string;
+  rules_version: number;
+}

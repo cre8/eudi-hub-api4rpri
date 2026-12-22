@@ -1,0 +1,250 @@
+import { X509Certificate } from 'node:crypto';
+import {
+  OfficialRecord,
+  ProvidedAttestation,
+  RegistrationRecordPayload,
+  RegistrationStatus,
+  RevocationReason,
+  SignedArtifact,
+  SupervisoryAuthority,
+  WalletRelyingPartyService,
+} from '../common/types';
+import { asArray, decodeJwsPayload, fingerprint, isoDate } from '../common/util';
+import { HubCertificate, HubWrp } from './hub.client';
+
+/**
+ * Mapping of EUDI Hub Transparency API data to the content of EN 319 486
+ * registration records and certificate events.
+ */
+
+const PSEUDONYM_TYPE = 'http://data.eudi-hub.de/eudi/id/DatenuebermittlerPseudonymId';
+const TRADE_REGISTER_TYPE = 'http://data.eudi-hub.de/eudi/id/Handelsregisternummer';
+
+/** Table A.16: typeCode for an identifier type URI. */
+const TYPE_CODES: Record<string, string> = {
+  'http://data.europa.eu/eudi/id/EORI-No': 'EORI',
+  'http://data.europa.eu/eudi/id/LEI': 'LEI',
+  'http://data.europa.eu/eudi/id/EUID': 'EUID',
+  'http://data.europa.eu/eudi/id/VATIN': 'VAT',
+  'http://data.europa.eu/eudi/id/TIN': 'TIN',
+  'http://data.europa.eu/eudi/id/Excise': 'EXCISE',
+};
+
+export function typeCodeFor(type: string | undefined): string {
+  return (type && TYPE_CODES[type]) || 'OTHER';
+}
+
+/**
+ * wrpId: the semantic identifier used in the WRP certificates. The hub issues
+ * certificates with organizationIdentifier / sub "DP:DE-<pseudonym>", where
+ * the pseudonym is the hub identifier of type DatenuebermittlerPseudonymId.
+ */
+export function wrpIdOf(w: HubWrp): string | undefined {
+  const p = w.identifiers.find((i) => i.typeUri === PSEUDONYM_TYPE);
+  if (p) return `DP:${w.country}-${p.value}`;
+  for (const c of w.certificates) {
+    const id = certificateSubjectId(c);
+    if (id) return id;
+  }
+  return undefined;
+}
+
+function mapIdentifier(i: { typeUri: string; value: string }, country: string): RegistrationRecordPayload['identifier'][number] {
+  if (i.typeUri === PSEUDONYM_TYPE) {
+    return { semanticIdentifier: `DP:${country}-${i.value}`, identifier: i.value, type: i.typeUri, country };
+  }
+  if (i.typeUri === TRADE_REGISTER_TYPE) {
+    // Hub value: "<court>-<register>-<number>", e.g. "Amtsgericht Köln-HRB-98582".
+    const m = /^(.*)-(HRA|HRB|GnR|PR|VR|GsR)-(.+)$/.exec(i.value);
+    const officialRecord: OfficialRecord = m
+      ? { register: 'Handelsregister', authority: m[1], country, reference: `${m[2]} ${m[3]}` }
+      : { register: 'Handelsregister', country, reference: i.value };
+    // NTR: national trade register (ETSI EN 319 412-1, clause 5.1.4).
+    return { semanticIdentifier: `NTR${country}-${i.value}`, identifier: i.value, type: i.typeUri, country, officialRecord };
+  }
+  return { semanticIdentifier: i.value, identifier: i.value, type: i.typeUri, country };
+}
+
+function mapStatus(s: string): RegistrationStatus {
+  const v = s.toLowerCase();
+  if (v === 'active') return 'active';
+  if (v.startsWith('suspend')) return 'suspended';
+  return 'cancelled';
+}
+
+function serviceStatus(s: RegistrationStatus): WalletRelyingPartyService['status'] {
+  return s === 'cancelled' ? 'revoked' : s;
+}
+
+export function mapProvidedAttestations(w: HubWrp): ProvidedAttestation[] {
+  const out: ProvidedAttestation[] = [];
+  for (const pa of w.providedAttestations) {
+    const m = pa.meta ?? {};
+    const types = [
+      ...asArray(m.vctValues as string[]),
+      ...asArray(m.vct_values as string[]),
+      ...asArray(m.vct as string),
+      ...asArray(m.doctypeValue as string),
+      ...asArray(m.doctype_value as string),
+      ...asArray(m.doctype as string),
+    ];
+    for (const type of types) out.push({ format: pa.format, type });
+  }
+  return out;
+}
+
+/**
+ * Content of the registration record of a hub WRP: everything except iss,
+ * iat and jti. `previous` is the content of the WRP's current record, used to
+ * keep the dates of status changes stable.
+ */
+export function recordContent(
+  w: HubWrp,
+  wrpId: string,
+  registryURI: string,
+  serviceIdentifier: string,
+  previous: RecordContent | undefined,
+  today: string,
+): RecordContent {
+  const status = mapStatus(w.status);
+  const prevService = previous?.services?.[0];
+  const created = [...w.intendedUses.map((u) => u.createdAt), ...w.providedAttestations.map((p) => p.createdAt)].sort()[0];
+  const service: WalletRelyingPartyService = {
+    serviceIdentifier,
+    serviceTradeName: w.displayName,
+    srvDescription: w.serviceDescriptions.map((d) => ({ lang: d.lang, content: d.value })),
+    intendedUseIds: w.intendedUses.map((u) => u.intendedUseId),
+    providesAttestations: mapProvidedAttestations(w),
+    status: serviceStatus(status),
+    createdAt: prevService?.createdAt ?? (created ? isoDate(created) : today),
+  };
+  if (status === 'suspended') service.suspendedAt = prevService?.suspendedAt ?? today;
+  if (status === 'cancelled') service.revokedAt = prevService?.revokedAt ?? today;
+
+  let supervisoryAuthority: SupervisoryAuthority | undefined;
+  const sa = w.supervisoryAuthority;
+  if (sa && (sa.email || sa.phone || sa.uri)) {
+    supervisoryAuthority = {
+      name: sa.legalNames[0],
+      country: sa.country,
+      email: asArray(sa.email),
+      phone: asArray(sa.phone),
+      formURI: asArray(sa.uri),
+    };
+  }
+
+  const content: RecordContent = {
+    sub: wrpId,
+    registration_status: status,
+    legalPerson: w.legalNames.length ? { legalName: w.legalNames } : undefined,
+    tradeName: w.displayName,
+    country: w.country,
+    identifier: w.identifiers.map((i) => mapIdentifier(i, w.country)),
+    infoURI: w.infoUris,
+    supportURI: w.contact.supportUris,
+    email: w.contact.emails,
+    phone: w.contact.phones,
+    services: [service],
+    isPSB: w.isPublicSectorBody,
+    entitlements: w.entitlements,
+    subEntitlements: [],
+    usesIntermediaries: [],
+    isIntermediary: false,
+    supervisoryAuthority,
+    registryURI,
+  };
+  return JSON.parse(JSON.stringify(content)); // drop undefined members
+}
+
+export type RecordContent = Omit<RegistrationRecordPayload, 'iss' | 'iat' | 'jti'>;
+
+/* ---------- certificates ---------- */
+
+export interface ParsedCertificate {
+  artifact: SignedArtifact;
+  fingerprint: string;
+  certificateType: 'access_certificate' | 'registration_certificate';
+  validFrom: string;
+  validUntil?: string;
+  subjectId?: string;
+  /** Registration certificates only. */
+  tokenId?: string;
+  rc?: Record<string, unknown>;
+}
+
+const parsedCache = new Map<string, ParsedCertificate>();
+
+/** The certificate as published in the event log (Table 7). */
+export function hubCertificateArtifact(c: HubCertificate): SignedArtifact {
+  if (c.certificateType === 'access_certificate') {
+    const der = new X509Certificate(c.certificate.encoded).raw;
+    return { media_type: 'application/pkix-cert', encoded: der.toString('base64') };
+  }
+  return { media_type: 'application/jwt', encoded: c.certificate.encoded.trim() };
+}
+
+/** Parses a certificate as published (cached by fingerprint). */
+export function parseArtifact(a: SignedArtifact): ParsedCertificate {
+  const bytes = a.media_type === 'application/pkix-cert' ? Buffer.from(a.encoded, 'base64') : Buffer.from(a.encoded, 'utf8');
+  const fp = fingerprint(bytes);
+  const hit = parsedCache.get(fp);
+  if (hit) return hit;
+  let p: ParsedCertificate;
+  if (a.media_type === 'application/pkix-cert') {
+    const x = new X509Certificate(bytes);
+    const orgId = /organizationIdentifier=([^\n]+)/.exec(x.subject)?.[1] ?? /2\.5\.4\.97=([^\n]+)/.exec(x.subject)?.[1];
+    p = {
+      artifact: a,
+      fingerprint: fp,
+      certificateType: 'access_certificate',
+      validFrom: x.validFromDate.toISOString(),
+      validUntil: x.validToDate.toISOString(),
+      subjectId: orgId,
+    };
+  } else {
+    const rc = decodeJwsPayload(a.encoded);
+    p = {
+      artifact: a,
+      fingerprint: fp,
+      certificateType: 'registration_certificate',
+      validFrom: new Date(Number(rc.iat) * 1000).toISOString(),
+      validUntil: rc.exp != null ? new Date(Number(rc.exp) * 1000).toISOString() : undefined,
+      subjectId: typeof rc.sub === 'string' ? rc.sub : undefined,
+      tokenId: typeof rc.jti === 'string' ? rc.jti : undefined,
+      rc,
+    };
+  }
+  parsedCache.set(fp, p);
+  return p;
+}
+
+function certificateSubjectId(c: HubCertificate): string | undefined {
+  try {
+    return parseArtifact(hubCertificateArtifact(c)).subjectId;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Table 8: revocation_reason for the reason given by the hub (CRLReason names). */
+export function mapRevocationReason(r: string | undefined): RevocationReason {
+  switch (r) {
+    case 'cessationOfOperation':
+    case 'cessation_of_operation':
+      return 'cessation_of_operation';
+    case 'keyCompromise':
+    case 'key_compromise':
+      return 'key_compromise';
+    case 'superseded':
+      return 'superseded';
+    case 'certificateHold':
+    case 'registration_suspended':
+      return 'registration_suspended';
+    case 'privilegeWithdrawn':
+    case 'registration_cancelled':
+      return 'registration_cancelled';
+    default:
+      // includes affiliationChanged, which Table 8 does not list
+      return 'unspecified';
+  }
+}

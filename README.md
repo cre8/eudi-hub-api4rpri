@@ -1,0 +1,128 @@
+# eudi-hub-api4rpri
+
+NestJS middleware that reads the [EUDI Hub Transparency API](https://eudi-hub.gov.de/api/docs)
+(interim, non-standard, v1.0.0) and serves the same register as an **API4RPRI**
+following ETSI EN 319 486 draft V0.0.3 (ESI(26)000880, 2026-11-23) and its
+OpenAPI document `api4rpri.yaml` 0.0.6 (`assets/api4rpri.yaml`).
+
+```bash
+npm install
+npm run build
+PORT=3486 PUBLIC_BASE_URL=http://localhost:3486 npm start
+BASE=http://localhost:3486 node test/e2e.mjs   # 113 checks against a running instance
+```
+
+## Deployment (rootless Podman + Quadlet, behind Traefik)
+
+**Image:** `ghcr.io/cre8/eudi-hub-api4rpri`, built for linux/amd64 and linux/arm64 by `.github/workflows/image.yml` on every push to `main` (`:latest`, `:sha-<short>`) and on tags `v*` (`:1.2.3`, `:1.2`).
+
+The target server runs rootless Podman 5.4 with Quadlet: one folder per project in `~/.config/containers/systemd/`, the shared network unit `networks/root_tr.network`, and Traefik v2.11 (`--providers.docker.network=root_tr`, entrypoint `websecure`, resolver `myresolver`). The units in `deploy/quadlet/eudi-hub-api4rpri/` follow that layout:
+
+| File | Content |
+|---|---|
+| `eudi-hub-api4rpri.container` | the service with `ghcr.io/cre8/eudi-hub-api4rpri:latest`, on `root_tr.network`, Traefik labels for `registrar.eudi-wallet.dev`, health check, `Restart=always`, `AutoUpdate=registry` |
+| `eudi-hub-api4rpri.volume` | volume `eudi-hub-api4rpri-data` for `/data` |
+| `eudi-hub-api4rpri.env.example` | the application settings (see Configuration) |
+
+On the server, as the user that runs the other containers (no checkout needed):
+
+```bash
+mkdir -p ~/.config/containers/systemd/eudi-hub-api4rpri && cd ~/.config/containers/systemd/eudi-hub-api4rpri
+for f in eudi-hub-api4rpri.container eudi-hub-api4rpri.volume eudi-hub-api4rpri.env.example; do
+  curl -fsSLO https://raw.githubusercontent.com/cre8/eudi-hub-api4rpri/main/deploy/quadlet/eudi-hub-api4rpri/$f
+done
+mv eudi-hub-api4rpri.env.example eudi-hub-api4rpri.env && chmod 600 eudi-hub-api4rpri.env
+systemctl --user daemon-reload
+systemctl --user start eudi-hub-api4rpri
+journalctl --user -u eudi-hub-api4rpri -f
+```
+
+Update to the latest image: `podman auto-update` (or enable `systemctl --user enable --now podman-auto-update.timer` for a daily check). Pin a version by setting `Image=ghcr.io/cre8/eudi-hub-api4rpri:<version>` instead.
+
+- The container runs as user `node`. Port 3000 is reachable only on `root_tr`, so only through Traefik.
+- **Back up the volume `eudi-hub-api4rpri-data`.** It holds the event log, `log_id` and the signing keys. Losing it starts a new log (new `log_id`, epoch 1) with a new trust anchor, and every earlier signed statement and tree head becomes unverifiable.
+- The units start at boot (lingering is enabled for the user).
+- Alternative without Quadlet: `cp .env.example .env && podman-compose up -d` uses `docker-compose.yml` with the same labels. Containers started that way are not restarted after a reboot unless `podman-restart.service` is enabled.
+- To use registrar-issued signing keys: add `Volume=%h/eudi-hub-api4rpri-keys:/keys:ro,Z` and set the three `SIGNING_*` paths in the env file.
+
+### Before the first start
+
+1. **DNS:** `registrar.eudi-wallet.dev` is proxied by Cloudflare (orange cloud), unlike `sandbox`/`catalogue.eudi-wallet.dev`, which point straight at the server (152.53.158.140). `myresolver` uses the TLS-ALPN challenge, which cannot succeed through the Cloudflare proxy. Switch the record to *DNS only* pointing at 152.53.158.140, like the others. If it stays proxied, Traefik gets no certificate.
+2. **TLS 1.3 only (PRO-5.8-02):** Traefik currently uses its default TLS options, which also allow TLS 1.2. Traefik v2 cannot define TLS options through labels, only through a file provider. This changes the shared Traefik:
+
+   ```yaml
+   # e.g. /home/mimo/traefik-dyn/tls.yml, mounted into Traefik at /etc/traefik/dyn
+   tls:
+     options:
+       tls13:
+         minVersion: VersionTLS13
+   ```
+
+   Add `--providers.file.directory=/etc/traefik/dyn` and the mount to the Traefik container, then uncomment the `tls.options=tls13@file` label in `eudi-hub-api4rpri.container`. Only this router is affected; the other sites keep their settings. Tested: TLS 1.2 is then refused.
+
+Tested in a rootless Podman VM with this layout, Traefik v2.11 and these units: the container becomes healthy, all 113 e2e checks pass through Traefik, and a restart keeps `log_id` and the events.
+
+## Configuration
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PUBLIC_BASE_URL` | `http://localhost:$PORT` (env file: `https://registrar.eudi-wallet.dev`) | API base URL = register identifier (`registry_uri`, `iss`) |
+| `HUB_BASE_URL` | `https://api.eudi-hub.gov.de/transparency` | Source |
+| `SYNC_INTERVAL_MS` | `3600000` | Polling interval (the hub updates once a day; ETag makes unchanged polls cheap) |
+| `DATA_DIR` | `./data` | Event log (`events.jsonl`), log identity, sync state, keys |
+| `REGISTRAR_ID`, `REGISTER_COUNTRY` | `DE-EUDI-HUB`, `DE` | Discovery document |
+| `DEFAULT_SERVICE_IDENTIFIER` | `default` | `serviceIdentifier` of the one service built per WRP |
+| `SIGNING_KEY_PATH`, `SIGNING_CHAIN_PATH`, `TRUST_ANCHOR_PATH` | – | PEM files of a real signing key; otherwise a local trust anchor and signing certificate are generated in `DATA_DIR/keys` |
+
+## How it works
+
+The hub shows only its current state. The middleware turns every hub snapshot
+into **events** of an append-only log (clause 5.6) and derives every
+response from that log with the rules of **Annex C**, so it can serve all
+the resources of Table 1, including earlier register states, signed
+statements and Merkle proofs. None of these exist in the hub.
+
+| Hub change | Event(s) appended |
+|---|---|
+| WRP appears, or its registered data or status changes | `registration_recorded` with a registration record (A.2.15) signed by the middleware |
+| WRP no longer listed | `registration_recorded` with `registration_status: cancelled` |
+| New certificate | `certificate_issued` (access certificate PEM → `application/pkix-cert` DER; registration certificate → `application/jwt`) |
+| Certificate status `revoked` | `certificate_revoked` with the hub's `revokedAt` as `effective_at` |
+
+Records come before issuances, and issuances before revocations (PRO-5.6.2-02/03).
+
+## Mapping of hub data
+
+| EN 319 486 | EUDI Hub |
+|---|---|
+| `wrpId` | `DP:DE-` + identifier of type `DatenuebermittlerPseudonymId` — the value the hub puts in `organizationIdentifier` / `sub` of its certificates (checked: 103/103 registration certificates) |
+| `identifier[]` | `identifiers[]`; Handelsregisternummer → `semanticIdentifier` `NTRDE-…`, `officialRecord` from the court and register number; `typeCode` `OTHER` (Table A.16 has no trade-register type) |
+| `legalPerson.legalName`, `tradeName` | `legalNames`, `displayName` |
+| `supportURI` / `email` / `phone` | `contact.*` |
+| `isPSB` | `isPublicSectorBody` |
+| `supervisoryAuthority` | `name` = `legalNames[0]`, `formURI` = `uri` |
+| `services[0]` | one service per WRP: `serviceTradeName` = `displayName`, `srvDescription` = `serviceDescriptions`, `intendedUseIds` = hub intended uses, `providesAttestations` from `providedAttestations` (one entry per vct/doctype) |
+| `intendedUses[]` | from the claims `intended_use_id`, `purpose`, `privacy_policy`, `credentials` of the registration certificates (OVR-C.5); the hub's `intendedUseId` equals `intended_use_id` |
+| `certificates[]` | `certificates[]`; validity taken from the certificates (notBefore/notAfter, iat/exp); `tokenId` = `jti` |
+| `revocationReason` | CRLReason names mapped to Table 8; `affiliationChanged` → `unspecified` |
+
+## Limits
+
+- **Signatures are the middleware's, not the registrar's.** Registration records and signed statements are signed with the middleware key. Statements made by this mirror are evidence of what the mirror published, not of what the registrar decided. Configure `SIGNING_*` with a key of the registrar, or of a party acting on its behalf (API-5.2-14), for anything beyond testing.
+- **History starts with the first sync.** `published_at`, `firstRegisteredAt`, `createdAt` etc. are the times the middleware observed the data. Changes that happen between two hub snapshots are seen only as their net effect.
+- **`registryURI` differs from the certificates.** The registration certificates name `https://eudi-hub.gov.de` (some name `https://eudi-hub.de`), while API-5.1.3-03 makes this API's base URL the register identifier.
+- 3 hub intended uses without a registration certificate do not appear (Annex C derives intended uses from certificates only). 23 registration certificates without `intended_use_id` state no intended use.
+- One service per WRP, because the hub has no service concept.
+- Partial matching approximates Unicode full case folding with upper- then lower-casing (handles ß → ss).
+- TLS 1.3 (PRO-5.8-02) and rate limiting are for the reverse proxy in front.
+
+## Where the draft text and api4rpri.yaml 0.0.6 differ
+
+The text prevails (OVR-B.1-01). The instance document at `/openapi.yaml` is
+patched for the first two items:
+
+1. Certificate status: text `not_valid_yet` (API-5.5.2-02, A.2.13); yaml `not_yet_valid`.
+2. Service element: text `actsFor` (A.2.17); yaml `servedWRPServices`.
+3. Clause B.1 names `info.version 0.0.5`, but the content of the draft (WrpReference, service model, change history 0.0.3) is that of yaml 0.0.6.
+4. `Identifier.type` is [1..1] in Table A.2 but optional in the yaml; `typeCode` in the yaml also allows `NTR` and `PSD`, which Table A.16 does not list.
+5. The yaml does not enforce "legalPerson or naturalPerson" (A.2.1) or "at least one of supportURI, email, phone".

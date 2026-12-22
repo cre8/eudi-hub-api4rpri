@@ -1,0 +1,60 @@
+# Deployment behind the existing Traefik on the server, with podman-compose,
+# `podman compose` or `docker compose`:
+#   cp .env.example .env
+#   podman-compose up -d          (add --build to build locally instead of pulling)
+# For a systemd-managed deployment use the Quadlet units in deploy/quadlet.
+# TLS is terminated by Traefik; see README.
+services:
+  api4rpri:
+    image: ${IMAGE:-ghcr.io/cre8/eudi-hub-api4rpri}:${TAG:-latest}
+    build:
+      context: .
+      args:
+        VERSION: ${TAG:-latest}
+    restart: unless-stopped
+    environment:
+      PUBLIC_BASE_URL: https://${DOMAIN:?set DOMAIN in .env}
+      HUB_BASE_URL: ${HUB_BASE_URL:-https://api.eudi-hub.gov.de/transparency}
+      SYNC_INTERVAL_MS: ${SYNC_INTERVAL_MS:-3600000}
+      REGISTRAR_ID: ${REGISTRAR_ID:-DE-EUDI-HUB}
+      REGISTER_COUNTRY: ${REGISTER_COUNTRY:-DE}
+      DEFAULT_SERVICE_IDENTIFIER: ${DEFAULT_SERVICE_IDENTIFIER:-default}
+      HUMAN_READABLE_REGISTRY_URL: ${HUMAN_READABLE_REGISTRY_URL:-https://eudi-hub.gov.de}
+      # Optional externally issued signing material, mounted under /keys:
+      SIGNING_KEY_PATH: ${SIGNING_KEY_PATH:-}
+      SIGNING_CHAIN_PATH: ${SIGNING_CHAIN_PATH:-}
+      TRUST_ANCHOR_PATH: ${TRUST_ANCHOR_PATH:-}
+    volumes:
+      - api4rpri-data:/data
+      # - ./keys:/keys:ro
+    expose:
+      - '3000'
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:3000/status']
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    networks: [traefik]
+    labels:
+      traefik.enable: 'true'
+      traefik.docker.network: ${TRAEFIK_NETWORK:-root_tr}
+      traefik.http.routers.api4rpri.rule: Host(`${DOMAIN}`)
+      traefik.http.routers.api4rpri.entrypoints: ${TRAEFIK_ENTRYPOINT:-websecure}
+      traefik.http.routers.api4rpri.tls: 'true'
+      traefik.http.routers.api4rpri.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-myresolver}
+      # "default", or TLS options with minVersion VersionTLS13 from Traefik's file provider (see README)
+      traefik.http.routers.api4rpri.tls.options: ${TRAEFIK_TLS_OPTIONS:-default}
+      traefik.http.routers.api4rpri.middlewares: api4rpri-headers
+      traefik.http.middlewares.api4rpri-headers.headers.stsSeconds: '31536000'
+      traefik.http.middlewares.api4rpri-headers.headers.stsIncludeSubdomains: 'true'
+      traefik.http.middlewares.api4rpri-headers.headers.contentTypeNosniff: 'true'
+      traefik.http.services.api4rpri.loadbalancer.server.port: '3000'
+
+volumes:
+  api4rpri-data:
+
+networks:
+  traefik:
+    name: ${TRAEFIK_NETWORK:-root_tr}
+    external: true

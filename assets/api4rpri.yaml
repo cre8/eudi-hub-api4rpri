@@ -1,0 +1,2574 @@
+openapi: 3.1.0
+info:
+  title: API for Relying Party Registry information (API4RPRI)
+  version: 0.0.6
+  summary: Read API of a national register of wallet-relying parties.
+  description: |
+    Normative OpenAPI document of Draft ETSI EN 319 486, Annex B.
+
+    The API4RPRI is the single common, read-only API through which a national
+    register of wallet-relying parties (WRPs) publishes its content. It has
+    three parts, served under one API base URL:
+
+    * **Discovery** (`/.well-known/registrar-api`): the identity of the
+      register and the URLs of everything else (clause 5.1.3).
+    * **Register** (`/wrp`, `/wrp/{identifier}`,
+      `/wrp/{identifier}/services/{serviceIdentifier}`,
+      `/wrp/check-intended-use`, `/intended-uses`, `/provided-attestations`,
+      `/snapshot`): search and retrieval of the registered WRPs, each as a
+      statement with the information of Annex I of Commission Implementing
+      Regulation (EU) 2025/848 except the physical address, with its current
+      and historic access and registration certificates (clauses 5.3 to 5.5).
+    * **Event log** (`/certificate-events`, `/logs/public-certificates/...`):
+      the append-only, gap-free log of every certificate, revocation and
+      registration record, from which the register is derived (clauses 5.6
+      and 5.7, Annex C).
+
+    Relationship to TS5 of the European Commission (version 1.6.1,
+    `ts5-openapi31-registrar-api.yml`): the paths under `/wrp`, their query
+    parameters, the element names of the data model and the members `iss`,
+    `iat`, `data` and `pagination` of the signed response are those of TS5.
+    Unlike TS5, entitlements, contact information, intermediary relations and
+    intended uses are elements of the WRP; a service groups this information
+    and refers to intended uses by `intendedUseIds` (Annex G, Table G.3,
+    items 9 and 10). Everything else is an addition of ETSI EN 319 486
+    (Annex G).
+
+    Conventions:
+
+    * No operation requires authentication (`security: []`).
+    * The API is served over HTTPS only (clause 5.8).
+    * Every operation except discovery returns a signed statement
+      (`application/jwt`) by default, and `application/json` where the
+      `Accept` header prefers it (clause 5.1.4). A signed statement is a
+      JAdES baseline B-B signature (ETSI TS 119 182-1) in JWS compact
+      serialization whose payload is the JSON body plus the claims of
+      `StatementClaims` (clause 5.2). The payload of each signed
+      representation is given by the extension `x-jws-payload`, the value of
+      `statement_type` by `x-statement-type` (clause B.3).
+    * Sequence numbers are decimal strings, because they can exceed the
+      integer range that JSON parsers handle exactly.
+    * Elements of the WRP data model (the objects inside `data`) are named in
+      camelCase, as in TS5; `vct_values` and `doctype_value` keep the names
+      of OpenID4VP. Members of a response outside `data` (`snapshot`,
+      `summary`, `pagination`), claims of signed statements and of
+      registration records, the discovery document, the event log and the
+      proofs are named in snake_case. A member without a value is omitted; a
+      list without entries is an empty array.
+
+    In case of an inconsistency between this document and the text of
+    ETSI EN 319 486, the text prevails.
+  contact:
+    name: ETSI TC ESI
+    url: https://www.etsi.org/committee/esi
+  license:
+    name: BSD-3-Clause
+    url: https://forge.etsi.org/legal-matters
+servers:
+  - url: '{api_base_url}'
+    description: >-
+      The API base URL of a register. Each register publishes this document
+      with its own API base URL (clause B.2).
+    variables:
+      api_base_url:
+        default: https://registrar.example
+security: []
+tags:
+  - name: Discovery
+    description: Identity of the register and entry points (clause 5.1.3).
+  - name: Register
+    description: Search and retrieval of registered wallet-relying parties (clauses 5.3 to 5.5).
+  - name: Event log
+    description: Append-only log from which the register is derived (clause 5.6).
+
+paths:
+  /.well-known/registrar-api:
+    get:
+      tags: [Discovery]
+      operationId: getDiscoveryDocument
+      summary: Discovery document of the register
+      description: >-
+        Identity of the register and the URLs of its OpenAPI document, event
+        log, latest register state and trust anchor. JSON only; it holds no
+        information on WRPs (clause 5.1.3).
+      responses:
+        '200':
+          description: The discovery document.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/Cache-Control'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiscoveryDocument'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+
+  /wrp:
+    get:
+      tags: [Register]
+      operationId: searchWalletRelyingParties
+      summary: Search or list registered wallet-relying parties
+      description: >-
+        Without filters, returns the complete register: every WRP with a
+        registration record or a certificate, in every registration status,
+        ordered by `wrpId` (clause 5.4.1). Each match is a full WRP statement
+        (clause 5.5.1); with `serviceIdentifier`, `services` is reduced to
+        the matching services and `intendedUses` to the intended uses that
+        belong to them. Filters combine with AND. Path and filter
+        names in camelCase up to `intendedUseIdentifier`, `limit` and
+        `cursor` are those of TS5; the others are additions.
+      x-statement-type: wrp_page
+      parameters:
+        - $ref: '#/components/parameters/as_of_sequence'
+        - $ref: '#/components/parameters/evaluated_at'
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/cursor'
+        - name: identifier
+          in: query
+          description: >-
+            Exact `wrpId`, or exact `identifier` value of a registered identifier (Annex I point 3).
+          schema:
+            type: string
+          example: NTRDE-HRB123456
+        - name: serviceIdentifier
+          in: query
+          description: >-
+            Exact `serviceIdentifier` of a service. The WRPs returned carry only the matching services (API-5.4.1-06).
+          schema:
+            type: string
+        - name: legalName
+          in: query
+          description: >-
+            Partial name as stated in an official record: an element of `legalPerson.legalName`, or the given or family name of a natural person (Annex I point 1).
+          schema:
+            type: string
+        - name: tradeName
+          in: query
+          description: >-
+            Partial `tradeName` of the WRP or `serviceTradeName` of a service (Annex I point 2).
+          schema:
+            type: string
+        - name: policy
+          in: query
+          description: >-
+            Exact `policyURI` of a policy of the WRP, of `issuerPolicies` of a service or of `privacyPolicy` of an intended use (Art. 8(2)(g) of (EU) 2025/848).
+          schema:
+            type: string
+            format: uri
+        - name: entitlement
+          in: query
+          description: >-
+            Exact entitlement or sub-entitlement URI of the WRP or of a service (Annex I points 12 and 13).
+          schema:
+            type: string
+            format: uri
+        - name: providedAttestation
+          in: query
+          description: >-
+            Exact `type` of an attestation that a service declares to provide.
+          schema:
+            type: string
+        - name: credentialMeta
+          in: query
+          description: >-
+            Exact attestation type of a requested attestation: an element of `meta.vct_values`, or `meta.doctype_value`.
+          schema:
+            type: string
+        - name: credentialFormat
+          in: query
+          description: >-
+            Exact format of a requested attestation, for example `dc+sd-jwt` or `mso_mdoc`. A "+" is percent-encoded (`dc%2Bsd-jwt`).
+          schema:
+            type: string
+        - name: claimPath
+          in: query
+          description: >-
+            Exact `normalizedPath` of a requested claim. Given together, `credentialMeta`, `credentialFormat` and `claimPath` match within one element of `credentials`.
+          schema:
+            type: string
+          example: address.street_address
+        - name: usesIntermediary
+          in: query
+          description: >-
+            `true` or `false`: whether the WRP relies on an intermediary (Annex I point 14). Any other value: exact `identifier` of an intermediary that the WRP relies on, or exact `serviceIdentifier` of an element of `usesIntermediaries` of a service (Annex I point 15).
+          schema:
+            type: string
+        - name: isIntermediary
+          in: query
+          description: >-
+            `isIntermediary` of the WRP.
+          schema:
+            type: boolean
+        - name: intendedUseIdentifier
+          in: query
+          description: >-
+            Exact `intendedUseIdentifier` of an intended use.
+          schema:
+            type: string
+        - name: q
+          in: query
+          description: >-
+            Partial text over `wrpId`, the names, the identifiers and the intermediaries (addition to TS5).
+          schema:
+            type: string
+        - name: identifierType
+          in: query
+          description: >-
+            Identifier type of Table A.16 (`typeCode` such as `NTR`, `VAT`, `EORI`, `LEI`, or the type URI), matched without regard to case (addition to TS5).
+          schema:
+            type: string
+        - name: country
+          in: query
+          description: >-
+            Country of establishment, ISO 3166-1 alpha-2, matched without regard to case (addition to TS5).
+          schema:
+            type: string
+        - name: status
+          in: query
+          description: >-
+            Exact registration status. Without it, WRPs in every status match,
+            so that another registrar can check for an existing registration
+            (addition to TS5).
+          schema:
+            $ref: '#/components/schemas/WrpStatus'
+        - name: changedAfterSequence
+          in: query
+          description: >-
+            Only WRPs named by an event with a larger sequence number
+            (`lastSequenceNumber` greater than the value). For incremental
+            synchronisation, pass the `as_of_sequence` of the previous crawl.
+            Changes caused only by certificate expiry have no event and are not
+            selected (addition to TS5).
+          schema:
+            $ref: '#/components/schemas/SequenceNumber'
+      responses:
+        '200':
+          description: A page of WRP statements.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/Cache-Control'
+            Vary:
+              $ref: '#/components/headers/Vary'
+            ETag:
+              $ref: '#/components/headers/ETag'
+            x-jku-url:
+              $ref: '#/components/headers/x-jku-url'
+            Link:
+              $ref: '#/components/headers/Link'
+          content:
+            application/jwt:
+              schema:
+                $ref: '#/components/schemas/CompactJws'
+                x-jws-payload:
+                  allOf:
+                    - $ref: '#/components/schemas/StatementClaims'
+                    - $ref: '#/components/schemas/WalletRelyingPartyPage'
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WalletRelyingPartyPage'
+        '307':
+          $ref: '#/components/responses/TemporaryRedirect'
+        '308':
+          $ref: '#/components/responses/PermanentRedirect'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '406':
+          $ref: '#/components/responses/NotAcceptable'
+        '409':
+          $ref: '#/components/responses/StateNotAvailable'
+        '410':
+          $ref: '#/components/responses/CursorGone'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /wrp/check-intended-use:
+    get:
+      tags: [Register]
+      operationId: checkIntendedUse
+      summary: Whether an intended use is registered
+      description: >-
+        States whether, in the selected register state, at least one intended
+        use with status `active`, of a service with status `active` of a WRP
+        with status `active`, matches every parameter given (clause 5.4.2).
+        It is no authorisation of a request for data. This path takes
+        precedence over `/wrp/{identifier}` (API-5.1.1-06).
+      x-statement-type: intended_use_check
+      parameters:
+        - $ref: '#/components/parameters/as_of_sequence'
+        - $ref: '#/components/parameters/evaluated_at'
+        - name: identifier
+          in: query
+          description: >-
+            Exact `wrpId`, or exact `identifier` value of a registered identifier. A value that matches no WRP is answered with 404.
+          schema:
+            type: string
+        - name: serviceIdentifier
+          in: query
+          description: >-
+            Exact `serviceIdentifier` of a service to which the intended use belongs.
+          schema:
+            type: string
+        - name: intendedUseIdentifier
+          in: query
+          description: >-
+            Exact `intendedUseIdentifier`.
+          schema:
+            type: string
+        - name: credentialMeta
+          in: query
+          description: >-
+            Exact attestation type of a requested attestation: an element of `meta.vct_values`, or `meta.doctype_value`.
+          schema:
+            type: string
+        - name: credentialFormat
+          in: query
+          description: >-
+            Exact format of a requested attestation, for example `dc+sd-jwt` or `mso_mdoc`. A "+" is percent-encoded (`dc%2Bsd-jwt`).
+          schema:
+            type: string
+        - name: claimPath
+          in: query
+          description: >-
+            Exact `normalizedPath` of a requested claim. Given together, `credentialMeta`, `credentialFormat` and `claimPath` match within one element of `credentials`.
+          schema:
+            type: string
+          example: address.street_address
+        - name: policy
+          in: query
+          description: >-
+            Exact `policyURI` of an element of `privacyPolicy`.
+          schema:
+            type: string
+            format: uri
+      responses:
+        '200':
+          description: The result of the check.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/Cache-Control'
+            Vary:
+              $ref: '#/components/headers/Vary'
+            ETag:
+              $ref: '#/components/headers/ETag'
+            x-jku-url:
+              $ref: '#/components/headers/x-jku-url'
+          content:
+            application/jwt:
+              schema:
+                $ref: '#/components/schemas/CompactJws'
+                x-jws-payload:
+                  allOf:
+                    - $ref: '#/components/schemas/StatementClaims'
+                    - $ref: '#/components/schemas/IntendedUseCheckResponse'
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntendedUseCheckResponse'
+        '307':
+          $ref: '#/components/responses/TemporaryRedirect'
+        '308':
+          $ref: '#/components/responses/PermanentRedirect'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '406':
+          $ref: '#/components/responses/NotAcceptable'
+        '409':
+          $ref: '#/components/responses/StateNotAvailable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /wrp/{identifier}:
+    get:
+      tags: [Register]
+      operationId: getWalletRelyingParty
+      summary: One wallet-relying party
+      description: The statement of one WRP in the selected register state (clause 5.4.1).
+      x-statement-type: wrp
+      parameters:
+        - name: identifier
+          in: path
+          required: true
+          description: >-
+            The `wrpId` of the WRP or, if no WRP has that `wrpId`, the
+            `identifier` value of one of its registered identifiers
+            (API-5.4.1-05). A value that matches several WRPs is answered
+            with 400.
+          schema:
+            type: string
+          example: NTRDE-HRB123456
+        - $ref: '#/components/parameters/as_of_sequence'
+        - $ref: '#/components/parameters/evaluated_at'
+      responses:
+        '200':
+          description: One WRP statement.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/Cache-Control'
+            Vary:
+              $ref: '#/components/headers/Vary'
+            ETag:
+              $ref: '#/components/headers/ETag'
+            x-jku-url:
+              $ref: '#/components/headers/x-jku-url'
+          content:
+            application/jwt:
+              schema:
+                $ref: '#/components/schemas/CompactJws'
+                x-jws-payload:
+                  allOf:
+                    - $ref: '#/components/schemas/StatementClaims'
+                    - $ref: '#/components/schemas/WalletRelyingPartyResponse'
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WalletRelyingPartyResponse'
+        '307':
+          $ref: '#/components/responses/TemporaryRedirect'
+        '308':
+          $ref: '#/components/responses/PermanentRedirect'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '406':
+          $ref: '#/components/responses/NotAcceptable'
+        '409':
+          $ref: '#/components/responses/StateNotAvailable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /wrp/{identifier}/services/{serviceIdentifier}:
+    get:
+      tags: [Register]
+      operationId: getWalletRelyingPartyService
+      summary: One wallet-relying party with one of its services
+      description: >-
+        The statement of one WRP with `services` reduced to the service with
+        that `serviceIdentifier` and `intendedUses` reduced to the intended
+        uses that belong to it; the other members are those of the complete
+        statement (API-5.4.1-06, API-5.4.1-07).
+      x-statement-type: wrp
+      parameters:
+        - name: identifier
+          in: path
+          required: true
+          description: >-
+            The `wrpId` of the WRP or, if no WRP has that `wrpId`, the
+            `identifier` value of one of its registered identifiers
+            (API-5.4.1-05). A value that matches several WRPs is answered
+            with 400.
+          schema:
+            type: string
+          example: NTRDE-HRB123456
+        - name: serviceIdentifier
+          in: path
+          required: true
+          description: The `serviceIdentifier` of the service.
+          schema:
+            type: string
+        - $ref: '#/components/parameters/as_of_sequence'
+        - $ref: '#/components/parameters/evaluated_at'
+      responses:
+        '200':
+          description: One WRP statement with one service.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/Cache-Control'
+            Vary:
+              $ref: '#/components/headers/Vary'
+            ETag:
+              $ref: '#/components/headers/ETag'
+            x-jku-url:
+              $ref: '#/components/headers/x-jku-url'
+          content:
+            application/jwt:
+              schema:
+                $ref: '#/components/schemas/CompactJws'
+                x-jws-payload:
+                  allOf:
+                    - $ref: '#/components/schemas/StatementClaims'
+                    - $ref: '#/components/schemas/WalletRelyingPartyResponse'
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WalletRelyingPartyResponse'
+        '307':
+          $ref: '#/components/responses/TemporaryRedirect'
+        '308':
+          $ref: '#/components/responses/PermanentRedirect'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '406':
+          $ref: '#/components/responses/NotAcceptable'
+        '409':
+          $ref: '#/components/responses/StateNotAvailable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /intended-uses:
+    get:
+      tags: [Register]
+      operationId: searchIntendedUses
+      summary: Search intended uses across all wallet-relying parties
+      description: >-
+        Intended uses of all WRPs, ordered by (`wrpId`,
+        `intendedUseIdentifier`), with the number of matching intended uses
+        and of distinct WRPs (clause 5.4.2). Addition to TS5.
+      x-statement-type: intended_use_page
+      parameters:
+        - $ref: '#/components/parameters/as_of_sequence'
+        - $ref: '#/components/parameters/evaluated_at'
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/cursor'
+        - name: identifier
+          in: query
+          description: >-
+            Exact `wrpId`, or exact `identifier` value of a registered identifier, of the WRP.
+          schema:
+            type: string
+        - name: serviceIdentifier
+          in: query
+          description: >-
+            Exact `serviceIdentifier` of a service to which the intended use belongs.
+          schema:
+            type: string
+        - name: purpose
+          in: query
+          description: >-
+            Partial text of the purpose in any language.
+          schema:
+            type: string
+        - name: credentialMeta
+          in: query
+          description: >-
+            Exact attestation type of a requested attestation: an element of `meta.vct_values`, or `meta.doctype_value`.
+          schema:
+            type: string
+        - name: credentialFormat
+          in: query
+          description: >-
+            Exact format of a requested attestation, for example `dc+sd-jwt` or `mso_mdoc`. A "+" is percent-encoded (`dc%2Bsd-jwt`).
+          schema:
+            type: string
+        - name: claimPath
+          in: query
+          description: >-
+            Exact `normalizedPath` of a requested claim. Given together, `credentialMeta`, `credentialFormat` and `claimPath` match within one element of `credentials`.
+          schema:
+            type: string
+          example: address.street_address
+        - name: policy
+          in: query
+          description: >-
+            Exact `policyURI` of an element of `privacyPolicy`.
+          schema:
+            type: string
+            format: uri
+        - name: status
+          in: query
+          description: Without it, current and historic intended uses match.
+          schema:
+            $ref: '#/components/schemas/IntendedUseStatus'
+      responses:
+        '200':
+          description: A page of intended uses.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/Cache-Control'
+            Vary:
+              $ref: '#/components/headers/Vary'
+            ETag:
+              $ref: '#/components/headers/ETag'
+            x-jku-url:
+              $ref: '#/components/headers/x-jku-url'
+            Link:
+              $ref: '#/components/headers/Link'
+          content:
+            application/jwt:
+              schema:
+                $ref: '#/components/schemas/CompactJws'
+                x-jws-payload:
+                  allOf:
+                    - $ref: '#/components/schemas/StatementClaims'
+                    - $ref: '#/components/schemas/IntendedUsePage'
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntendedUsePage'
+        '307':
+          $ref: '#/components/responses/TemporaryRedirect'
+        '308':
+          $ref: '#/components/responses/PermanentRedirect'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '406':
+          $ref: '#/components/responses/NotAcceptable'
+        '409':
+          $ref: '#/components/responses/StateNotAvailable'
+        '410':
+          $ref: '#/components/responses/CursorGone'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /intended-uses/{intendedUseIdentifier}:
+    get:
+      tags: [Register]
+      operationId: getIntendedUse
+      summary: One intended use
+      description: One intended use in the selected register state (clause 5.4.2). Addition to TS5.
+      x-statement-type: intended_use
+      parameters:
+        - name: intendedUseIdentifier
+          in: path
+          required: true
+          description: The technical name of the intended use (`intendedUseIdentifier`).
+          schema:
+            type: string
+        - $ref: '#/components/parameters/as_of_sequence'
+        - $ref: '#/components/parameters/evaluated_at'
+      responses:
+        '200':
+          description: One intended use.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/Cache-Control'
+            Vary:
+              $ref: '#/components/headers/Vary'
+            ETag:
+              $ref: '#/components/headers/ETag'
+            x-jku-url:
+              $ref: '#/components/headers/x-jku-url'
+          content:
+            application/jwt:
+              schema:
+                $ref: '#/components/schemas/CompactJws'
+                x-jws-payload:
+                  allOf:
+                    - $ref: '#/components/schemas/StatementClaims'
+                    - $ref: '#/components/schemas/IntendedUseResponse'
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntendedUseResponse'
+        '307':
+          $ref: '#/components/responses/TemporaryRedirect'
+        '308':
+          $ref: '#/components/responses/PermanentRedirect'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '406':
+          $ref: '#/components/responses/NotAcceptable'
+        '409':
+          $ref: '#/components/responses/StateNotAvailable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /provided-attestations:
+    get:
+      tags: [Register]
+      operationId: searchProvidedAttestations
+      summary: Search attestations that wallet-relying parties declare to provide
+      description: >-
+        One entry per element of `providesAttestations` of every service,
+        ordered by (`wrpId`, `serviceIdentifier`, position), with the number
+        of matching entries and of distinct WRPs (clause 5.4.2). Addition to
+        TS5.
+      x-statement-type: provided_attestation_page
+      parameters:
+        - $ref: '#/components/parameters/as_of_sequence'
+        - $ref: '#/components/parameters/evaluated_at'
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/cursor'
+        - name: identifier
+          in: query
+          description: >-
+            Exact `wrpId`, or exact `identifier` value of a registered identifier, of the providing WRP.
+          schema:
+            type: string
+        - name: serviceIdentifier
+          in: query
+          description: >-
+            Exact `serviceIdentifier` of the providing service.
+          schema:
+            type: string
+        - name: credentialFormat
+          in: query
+          description: >-
+            Exact format of the provided attestation.
+          schema:
+            type: string
+        - name: providedAttestation
+          in: query
+          description: >-
+            Exact `type` of the provided attestation.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: A page of provided attestations.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/Cache-Control'
+            Vary:
+              $ref: '#/components/headers/Vary'
+            ETag:
+              $ref: '#/components/headers/ETag'
+            x-jku-url:
+              $ref: '#/components/headers/x-jku-url'
+            Link:
+              $ref: '#/components/headers/Link'
+          content:
+            application/jwt:
+              schema:
+                $ref: '#/components/schemas/CompactJws'
+                x-jws-payload:
+                  allOf:
+                    - $ref: '#/components/schemas/StatementClaims'
+                    - $ref: '#/components/schemas/ProvidedAttestationPage'
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProvidedAttestationPage'
+        '307':
+          $ref: '#/components/responses/TemporaryRedirect'
+        '308':
+          $ref: '#/components/responses/PermanentRedirect'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '406':
+          $ref: '#/components/responses/NotAcceptable'
+        '409':
+          $ref: '#/components/responses/StateNotAvailable'
+        '410':
+          $ref: '#/components/responses/CursorGone'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /snapshot:
+    get:
+      tags: [Register]
+      operationId: getLatestSnapshot
+      summary: The latest register state served
+      description: >-
+        The latest register state served, the head of the event log (the
+        difference is the projection lag) and the next instant at which the
+        state changes without a new event (clause 5.3).
+      x-statement-type: register_snapshot
+      responses:
+        '200':
+          description: The latest register state.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/Cache-Control'
+            Vary:
+              $ref: '#/components/headers/Vary'
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SnapshotStatus'
+            application/jwt:
+              schema:
+                $ref: '#/components/schemas/CompactJws'
+                x-jws-payload:
+                  allOf:
+                    - $ref: '#/components/schemas/StatementClaims'
+                    - $ref: '#/components/schemas/SnapshotStatus'
+        '406':
+          $ref: '#/components/responses/NotAcceptable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /certificate-events:
+    get:
+      tags: [Event log]
+      operationId: readEventLog
+      summary: Read the event log
+      description: >-
+        Events in ascending `sequence_number` order: certificate issuances
+        and revocations, and registration records (clause 5.6.3). A client
+        takes `through_sequence` from the first page and passes it on, so one
+        replay reads one fixed range. Only the unfiltered log proves
+        completeness.
+      x-statement-type: certificate_event_page
+      parameters:
+        - name: after_sequence
+          in: query
+          description: Return events with a larger sequence number.
+          schema:
+            $ref: '#/components/schemas/SequenceNumber'
+            default: '0'
+        - name: through_sequence
+          in: query
+          description: >-
+            Upper bound, inclusive. Default: the head of the log. Pass on the
+            value of the first page. A value beyond the head is answered with
+            400.
+          schema:
+            $ref: '#/components/schemas/SequenceNumber'
+        - name: limit
+          in: query
+          description: Page size. A larger value than 500 is treated as 500.
+          schema:
+            type: integer
+            minimum: 1
+            default: 25
+        - name: wrp_id
+          in: query
+          description: Only events that name this WRP.
+          schema:
+            type: string
+        - name: certificate_type
+          in: query
+          description: >-
+            Only issuance and revocation events of certificates of this type;
+            `registration_recorded` events do not match.
+          schema:
+            $ref: '#/components/schemas/CertificateType'
+        - name: event_type
+          in: query
+          description: Only events of this type.
+          schema:
+            $ref: '#/components/schemas/EventType'
+      responses:
+        '200':
+          description: A page of the event log.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/Cache-Control'
+            Vary:
+              $ref: '#/components/headers/Vary'
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventLogPage'
+            application/jwt:
+              schema:
+                $ref: '#/components/schemas/CompactJws'
+                x-jws-payload:
+                  allOf:
+                    - $ref: '#/components/schemas/StatementClaims'
+                    - $ref: '#/components/schemas/EventLogPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '406':
+          $ref: '#/components/responses/NotAcceptable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /certificate-events/{event_id}:
+    get:
+      tags: [Event log]
+      operationId: getEvent
+      summary: One event
+      description: One immutable event of the log (clause 5.6.3).
+      x-statement-type: certificate_event
+      parameters:
+        - name: event_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: One event.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/Cache-Control'
+            Vary:
+              $ref: '#/components/headers/Vary'
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Event'
+            application/jwt:
+              schema:
+                $ref: '#/components/schemas/CompactJws'
+                x-jws-payload:
+                  allOf:
+                    - $ref: '#/components/schemas/StatementClaims'
+                    - $ref: '#/components/schemas/Event'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '406':
+          $ref: '#/components/responses/NotAcceptable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /logs/public-certificates/tree-head:
+    get:
+      tags: [Event log]
+      operationId: getTreeHead
+      summary: Tree head of the event log
+      description: >-
+        Merkle tree hash over the first `tree_size` events (clause 5.6.4).
+        With `Accept: application/jwt` it is a signed tree head.
+      x-statement-type: log_tree_head
+      parameters:
+        - name: tree_size
+          in: query
+          description: "Number of events in the tree. Default: the head of the log."
+          schema:
+            $ref: '#/components/schemas/SequenceNumber'
+      responses:
+        '200':
+          description: The tree head.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/Cache-Control'
+            Vary:
+              $ref: '#/components/headers/Vary'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreeHead'
+            application/jwt:
+              schema:
+                $ref: '#/components/schemas/CompactJws'
+                x-jws-payload:
+                  allOf:
+                    - $ref: '#/components/schemas/StatementClaims'
+                    - $ref: '#/components/schemas/TreeHead'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '406':
+          $ref: '#/components/responses/NotAcceptable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /logs/public-certificates/proofs/inclusion:
+    get:
+      tags: [Event log]
+      operationId: getInclusionProof
+      summary: Inclusion proof of an event
+      description: >-
+        Audit path of the event with `sequence_number` in the tree of
+        `tree_size` events (clause 5.6.4).
+      x-statement-type: log_inclusion_proof
+      parameters:
+        - name: sequence_number
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/SequenceNumber'
+        - name: tree_size
+          in: query
+          description: "Default: the head of the log."
+          schema:
+            $ref: '#/components/schemas/SequenceNumber'
+      responses:
+        '200':
+          description: The inclusion proof.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/Cache-Control'
+            Vary:
+              $ref: '#/components/headers/Vary'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InclusionProof'
+            application/jwt:
+              schema:
+                $ref: '#/components/schemas/CompactJws'
+                x-jws-payload:
+                  allOf:
+                    - $ref: '#/components/schemas/StatementClaims'
+                    - $ref: '#/components/schemas/InclusionProof'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '406':
+          $ref: '#/components/responses/NotAcceptable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /logs/public-certificates/proofs/consistency:
+    get:
+      tags: [Event log]
+      operationId: getConsistencyProof
+      summary: Consistency proof between two tree sizes
+      description: >-
+        Proves that the tree of `first_tree_size` events is a prefix of the
+        tree of `second_tree_size` events (clause 5.6.4).
+      x-statement-type: log_consistency_proof
+      parameters:
+        - name: first_tree_size
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/SequenceNumber'
+        - name: second_tree_size
+          in: query
+          description: "Default: the head of the log."
+          schema:
+            $ref: '#/components/schemas/SequenceNumber'
+      responses:
+        '200':
+          description: The consistency proof.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/Cache-Control'
+            Vary:
+              $ref: '#/components/headers/Vary'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConsistencyProof'
+            application/jwt:
+              schema:
+                $ref: '#/components/schemas/CompactJws'
+                x-jws-payload:
+                  allOf:
+                    - $ref: '#/components/schemas/StatementClaims'
+                    - $ref: '#/components/schemas/ConsistencyProof'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '406':
+          $ref: '#/components/responses/NotAcceptable'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+components:
+  parameters:
+    as_of_sequence:
+      name: as_of_sequence
+      in: query
+      description: >-
+        Select the register state derived from the event log up to and
+        including this sequence number (clause 5.3). Default: the latest state
+        served. A larger value than the latest state served is answered with
+        409.
+      schema:
+        $ref: '#/components/schemas/SequenceNumber'
+    evaluated_at:
+      name: evaluated_at
+      in: query
+      description: >-
+        Instant at which certificate validity is evaluated (clause 5.3),
+        from 1970-01-01T00:00:00Z to 9999-12-31T23:59:59.999Z. Default: the
+        canonical time of the selected state. A request that names a state by
+        another instant than its canonical time is redirected to the canonical
+        URL: 308 when `as_of_sequence` is given, otherwise 307.
+      schema:
+        type: string
+        format: date-time
+      example: '2026-12-24T00:00:00Z'
+    limit:
+      name: limit
+      in: query
+      description: Page size (TS5). A larger value than 500 is treated as 500. May change between pages.
+      schema:
+        type: integer
+        minimum: 1
+        default: 20
+    cursor:
+      name: cursor
+      in: query
+      description: >-
+        Opaque cursor from `pagination.next_cursor` (clause 5.4.4). Send it
+        with the same filters as the first request. A cursor with other
+        filters, or with an `as_of_sequence` or `evaluated_at` that names
+        another state, is answered with 400; a cursor of an earlier log epoch
+        with 410.
+      schema:
+        type: string
+
+  headers:
+    Cache-Control:
+      description: >-
+        `public, max-age=31536000, immutable` for a fixed register state or
+        a fixed range of the log; otherwise `public` with a `max-age` no later
+        than the next possible change, or `no-cache` (clause 5.1.5).
+      schema:
+        type: string
+    Vary:
+      description: '`Accept`: JSON and JWS are negotiated on the same URL.'
+      schema:
+        type: string
+    ETag:
+      description: Entity tag of the representation.
+      schema:
+        type: string
+    Link:
+      description: >-
+        `<URL of the next page>; rel="next"` (IETF RFC 8288), present when
+        `pagination.has_next_page` is true.
+      schema:
+        type: string
+    x-jku-url:
+      description: >-
+        Optional. URL of a JWK Set that contains the public key of the
+        signing certificate (PRO-5.2-25), for clients written for TS5. The
+        header is not covered by the signature; trust is taken from `x5c`.
+      schema:
+        type: string
+        format: uri
+    Location:
+      description: The canonical URL of the requested state, with all other parameters kept.
+      schema:
+        type: string
+        format: uri-reference
+
+  responses:
+    TemporaryRedirect:
+      description: >-
+        `evaluated_at` was given without `as_of_sequence`. `Location` names
+        the canonical URL in the latest state served.
+      headers:
+        Location:
+          $ref: '#/components/headers/Location'
+        Cache-Control:
+          $ref: '#/components/headers/Cache-Control'
+    PermanentRedirect:
+      description: >-
+        `evaluated_at` or the cursor names the state by an instant other
+        than its canonical time, or in another spelling. `Location` names the
+        canonical URL.
+      headers:
+        Location:
+          $ref: '#/components/headers/Location'
+        Cache-Control:
+          $ref: '#/components/headers/Cache-Control'
+    BadRequest:
+      description: >-
+        An invalid parameter, a cursor used with other filters or for
+        another register state, or an identifier of `/wrp/{identifier}` that
+        matches more than one WRP.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: No such WRP, service, intended use or event in the selected register state or log.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotAcceptable:
+      description: Neither application/json nor application/jwt is acceptable to the requester.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    StateNotAvailable:
+      description: >-
+        `as_of_sequence` is beyond the latest state served. The body states
+        `latest_as_of_sequence`; the requester retries later.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    CursorGone:
+      description: The cursor belongs to an earlier epoch of the event log; the listing starts again.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    TooManyRequests:
+      description: >-
+        The rate limit of the requester was exceeded. Rate limits allow any
+        requester to retrieve the complete register (clause 5.8).
+      headers:
+        Retry-After:
+          description: Seconds after which the requester may retry.
+          schema:
+            type: integer
+
+  schemas:
+    # ---------------------------------------------------------------- common
+    SequenceNumber:
+      type: string
+      pattern: '^[0-9]+$'
+      description: >-
+        Position in the event log as a decimal string. Sequence numbers start
+        at 1 and increase by 1 without gaps.
+      example: '120'
+    Fingerprint:
+      type: string
+      pattern: '^sha-256:[0-9a-f]{64}$'
+      description: '`sha-256:` followed by the lower-case hex SHA-256 of the published bytes.'
+    CompactJws:
+      type: string
+      pattern: '^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$'
+      description: >-
+        Signed statement (clause 5.2): a JAdES signature of the baseline
+        level B-B (ETSI TS 119 182-1) in JWS compact serialization (IETF RFC
+        7515). Protected header: `alg` (ES256), `typ`
+        (`register-statement+jwt`, or `wrp-registration+jwt` for a
+        registration record), `x5c` (the signer certificate first, then the
+        issuing CA certificates; never the trust anchor) and `iat` (the
+        claimed signing time, equal to `iat` of the payload). Payload: the
+        object given by `x-jws-payload`.
+    StatementClaims:
+      type: object
+      description: Claims that every signed statement adds to the JSON body (clause 5.2).
+      required: [iss, iat, statement_type, request]
+      properties:
+        iss:
+          type: string
+          format: uri
+          description: The register identifier, equal to `registry_uri` of the discovery document.
+        iat:
+          type: integer
+          description: Time of signing, NumericDate (IETF RFC 7519), equal to `iat` of the protected header.
+        statement_type:
+          $ref: '#/components/schemas/StatementType'
+        request:
+          $ref: '#/components/schemas/StatementRequest'
+    StatementType:
+      type: string
+      enum:
+        - wrp_page
+        - wrp
+        - intended_use_page
+        - intended_use
+        - provided_attestation_page
+        - intended_use_check
+        - register_snapshot
+        - certificate_event_page
+        - certificate_event
+        - log_tree_head
+        - log_inclusion_proof
+        - log_consistency_proof
+    StatementRequest:
+      type: object
+      description: The request that the statement answers.
+      required: [method, path, query]
+      properties:
+        method:
+          type: string
+          const: GET
+        path:
+          type: string
+          description: The path component (IETF RFC 3986) of the request URL.
+          example: /wrp
+        query:
+          type: string
+          description: >-
+            The query parameters of the request, sorted by name and then by
+            value in UTF-8 byte order, serialised with the
+            application/x-www-form-urlencoded serializer of the WHATWG URL
+            Standard; empty when there are none.
+          example: legalName=bank&limit=500
+    Error:
+      type: object
+      description: Body of an error response. Implementations can add members, for example the status code.
+      required: [message]
+      properties:
+        error:
+          type: string
+          description: HTTP reason phrase.
+        message:
+          description: Human-readable explanation.
+          oneOf:
+            - type: string
+            - type: array
+              items:
+                type: string
+        latest_as_of_sequence:
+          $ref: '#/components/schemas/SequenceNumber'
+          description: With 409, the latest sequence number for which a state is served.
+
+    # ------------------------------------------------------------- discovery
+    DiscoveryDocument:
+      type: object
+      description: Discovery document (clause 5.1.3).
+      required:
+        - registrar_id
+        - country
+        - api_base_url
+        - registry_uri
+        - openapi_url
+        - api_documentation_url
+        - api_version
+        - latest_registry_update
+        - certificate_event_log_uri
+        - certificate_event_log_id
+        - certificate_event_log_epoch
+        - certificate_event_log_tree_head_uri
+        - latest_certificate_event_sequence
+        - register_snapshot_uri
+        - certificate_authority_uri
+        - supported_event_types
+        - supported_revocation_reasons
+        - supported_signing_algorithms
+        - supported_event_media_types
+        - supported_credential_formats
+        - statement_types
+      properties:
+        registrar_id:
+          type: string
+          description: Identifier of the registrar.
+        country:
+          type: string
+          pattern: '^[A-Z]{2}$'
+          description: Member State of the register, ISO 3166-1 alpha-2 (EL for Greece).
+        api_base_url:
+          type: string
+          format: uri
+          description: The API base URL; an https URL.
+        registry_uri:
+          type: string
+          format: uri
+          description: >-
+            The register identifier, equal to `api_base_url`. Registration
+            certificates carry it as `registry_uri`, registration records
+            and WRP statements as `registryURI`, signed statements as `iss`.
+        openapi_url:
+          type: string
+          format: uri
+          description: The instance OpenAPI document (clause B.2).
+        api_documentation_url:
+          type: string
+          format: uri
+          description: Human-readable documentation of the API.
+        human_readable_registry_url:
+          type: string
+          format: uri
+          description: The national website that shows the register in human-readable form.
+        registration_policy_url:
+          type: string
+          format: uri
+          description: The national registration policy.
+        api_version:
+          type: string
+          description: Version of the API implementation.
+        latest_registry_update:
+          type: string
+          format: date-time
+          description: Publication time of the latest event.
+        certificate_event_log_uri:
+          type: string
+          format: uri
+          description: URL of the event log (`/certificate-events`).
+        certificate_event_log_id:
+          type: string
+          description: Identifier of the event log.
+        certificate_event_log_epoch:
+          type: integer
+          minimum: 1
+          description: Epoch of the event log (clause 5.6.3).
+        certificate_event_log_tree_head_uri:
+          type: string
+          format: uri
+          description: URL of the tree head; the proofs are under the same path.
+        latest_certificate_event_sequence:
+          $ref: '#/components/schemas/SequenceNumber'
+          description: Head of the event log.
+        register_snapshot_uri:
+          type: string
+          format: uri
+          description: URL of the latest register state (`/snapshot`).
+        certificate_authority_uri:
+          type: string
+          format: uri
+          description: >-
+            The trust anchor (PEM) to which the signer certificates of
+            statements and registration records chain (clause 5.2).
+        jwks_uri:
+          type: string
+          format: uri
+          description: Optional. URL of a JWK Set with the public keys of the signing certificates (PRO-5.2-25).
+        supported_event_types:
+          type: array
+          items:
+            $ref: '#/components/schemas/EventType'
+        supported_revocation_reasons:
+          type: array
+          items:
+            $ref: '#/components/schemas/RevocationReason'
+        supported_signing_algorithms:
+          type: array
+          items:
+            type: string
+          example: [ES256]
+        supported_event_media_types:
+          type: array
+          items:
+            type: string
+          example: [application/pkix-cert, application/jwt]
+        supported_credential_formats:
+          type: array
+          items:
+            type: string
+          example: [dc+sd-jwt, mso_mdoc]
+        statement_types:
+          type: object
+          description: JWS `typ` values used by the register.
+          required: [register_statement, registration_record]
+          properties:
+            register_statement:
+              type: string
+              const: register-statement+jwt
+            registration_record:
+              type: string
+              const: wrp-registration+jwt
+
+    # -------------------------------------------------------- register state
+    Snapshot:
+      type: object
+      description: The register state a response reflects (clause 5.3).
+      required: [log_id, log_epoch, as_of_sequence, evaluated_at, rules_version]
+      properties:
+        log_id:
+          type: string
+          description: Identifier of the event log.
+        log_epoch:
+          type: integer
+          minimum: 1
+          description: Epoch of the event log.
+        as_of_sequence:
+          $ref: '#/components/schemas/SequenceNumber'
+          description: The state is derived from all events up to and including this sequence number.
+        evaluated_at:
+          type: string
+          format: date-time
+          description: The canonical instant at which certificate validity is evaluated.
+        rules_version:
+          type: integer
+          minimum: 1
+          description: Version of the derivation rules (Annex C) that produced the state.
+    SnapshotStatus:
+      type: object
+      required: [snapshot, log_head_sequence]
+      properties:
+        snapshot:
+          $ref: '#/components/schemas/Snapshot'
+        log_head_sequence:
+          $ref: '#/components/schemas/SequenceNumber'
+          description: Head of the event log when the register was last synchronised with it.
+        synced_at:
+          type: string
+          format: date-time
+          description: Time of that synchronisation.
+        next_change_at:
+          type: string
+          format: date-time
+          description: Next instant at which the latest state changes without a new event (a certificate expiry).
+    Pagination:
+      type: object
+      description: Members `next_cursor` and `has_next_page` are those of TS5.
+      required: [limit, has_next_page]
+      properties:
+        limit:
+          type: integer
+        has_next_page:
+          type: boolean
+          description: Whether another page follows.
+        next_cursor:
+          type: string
+          description: >-
+            Opaque cursor of the next page in the same state, also sent in
+            the `Link` header; omitted on the last page.
+
+    # ------------------------------------------------- wallet-relying parties
+    WrpStatus:
+      type: string
+      enum: [active, suspended, cancelled, historic]
+      description: >-
+        Registration status (clause C.6): `active`, `suspended` or
+        `cancelled` as recorded by the registrar; `historic` for a WRP known
+        only from certificates of which none is valid.
+    Date:
+      type: string
+      format: date
+      description: Calendar date in UTC, YYYY-MM-DD.
+    WalletRelyingParty:
+      type: object
+      description: >-
+        Statement of one registered WRP (clause 5.5.1, clause A.2.1). It
+        carries the information of Annex I of (EU) 2025/848 except the
+        physical address. Elements up to `services` are those of TS5; the
+        elements from `supportURI` on are additions. Entitlements, contact
+        information, intermediary relations and intended uses are stated for
+        the WRP; a service refers to intended uses by `intendedUseIds`.
+      required:
+        - identifier
+        - infoURI
+        - email
+        - phone
+        - isPSB
+        - registryURI
+        - createdAt
+        - services
+        - supportURI
+        - entitlements
+        - subEntitlements
+        - usesIntermediaries
+        - isIntermediary
+        - actsFor
+        - intendedUses
+        - wrpId
+        - status
+        - firstRegisteredAt
+        - lastUpdatedAt
+        - lastSequenceNumber
+        - certificates
+        - registrationRecords
+        - links
+      properties:
+        identifier:
+          type: array
+          minItems: 1
+          description: Identifiers as stated in an official record (Annex I points 3 and 6).
+          items:
+            $ref: '#/components/schemas/Identifier'
+        legalPerson:
+          $ref: '#/components/schemas/LegalPerson'
+        naturalPerson:
+          $ref: '#/components/schemas/NaturalPerson'
+        tradeName:
+          type: string
+          description: User-friendly name of the WRP, such as a trade name (Annex I point 2).
+        country:
+          type: string
+          pattern: '^[A-Z]{2}$'
+          description: Country of establishment, ISO 3166-1 alpha-2 (EL for Greece) (Annex I point 6).
+        infoURI:
+          type: array
+          description: URLs belonging to the WRP (Annex I point 5).
+          items:
+            type: string
+            format: uri
+        email:
+          type: array
+          description: Email addresses of the WRP (IETF RFC 5322) (Annex I point 7).
+          items:
+            type: string
+            format: email
+        phone:
+          type: array
+          description: Telephone numbers of the WRP, starting with "+" and the country code (Annex I point 7).
+          items:
+            type: string
+            pattern: '^\+[1-9][0-9]{1,14}$'
+        isPSB:
+          type: boolean
+          description: Whether the WRP is a public sector body (Annex I point 11).
+        supervisoryAuthority:
+          $ref: '#/components/schemas/SupervisoryAuthority'
+        policy:
+          type: array
+          description: Policies of the WRP, where registered.
+          items:
+            $ref: '#/components/schemas/Policy'
+        registryURI:
+          type: string
+          format: uri
+          description: Register identifier of the register in which the WRP is registered.
+        createdAt:
+          $ref: '#/components/schemas/Date'
+          description: Date of `firstRegisteredAt`.
+        revokedAt:
+          $ref: '#/components/schemas/Date'
+          description: Date on which the registration was cancelled; present if and only if `status` is `cancelled`.
+        services:
+          type: array
+          minItems: 1
+          description: >-
+            Services of the WRP (clause A.2.17). A service groups information
+            of the statement and refers to its intended uses by
+            `intendedUseIds` (clause C.5).
+          items:
+            $ref: '#/components/schemas/WalletRelyingPartyService'
+        supportURI:
+          type: array
+          description: Websites of the helpdesk or support of the WRP (Annex I point 7).
+          items:
+            type: string
+            format: uri
+        entitlements:
+          type: array
+          description: Entitlements of the WRP as URIs of ETSI EN 319 475 (Annex I point 12).
+          items:
+            type: string
+            format: uri
+        subEntitlements:
+          type: array
+          description: Sub-entitlements defined by a Member State (Annex I point 13).
+          items:
+            type: string
+            format: uri
+        usesIntermediaries:
+          type: array
+          description: The intermediaries that the WRP relies on (Annex I points 14 and 15), ordered by `identifier`.
+          items:
+            $ref: '#/components/schemas/WrpReference'
+        isIntermediary:
+          type: boolean
+          description: >-
+            Whether the WRP acts as an intermediary: true if and only if the
+            current registration record states it or `actsFor` is not empty
+            (clause C.8).
+        actsFor:
+          type: array
+          description: >-
+            For an intermediary, the WRPs of the register state that rely on
+            it (Annex I point 16), ordered by `identifier` (clause C.8).
+          items:
+            $ref: '#/components/schemas/WrpReference'
+        intendedUses:
+          type: array
+          description: >-
+            Intended uses of the WRP, current and historic (Annex I points 9
+            and 10), in the order of their first registration.
+          items:
+            $ref: '#/components/schemas/IntendedUse'
+        wrpId:
+          type: string
+          description: >-
+            Identifier of the WRP in the register: its semantic identifier
+            (ETSI EN 319 412-1) as used in its WRP certificates. The value of
+            `identifier` in a `WrpReference`.
+          example: NTRDE-HRB123456
+        status:
+          $ref: '#/components/schemas/WrpStatus'
+        firstRegisteredAt:
+          type: string
+          format: date-time
+          description: Publication time of the first event that names the WRP.
+        lastUpdatedAt:
+          type: string
+          format: date-time
+          description: Publication time of the latest event that names the WRP.
+        lastSequenceNumber:
+          $ref: '#/components/schemas/SequenceNumber'
+          description: Sequence number of the latest event that names the WRP.
+        certificates:
+          type: array
+          description: Access and registration certificates, current and historic, in log order.
+          items:
+            $ref: '#/components/schemas/Certificate'
+        registrationRecords:
+          type: array
+          description: Registration records in log order; the last one is the current registration.
+          items:
+            $ref: '#/components/schemas/RegistrationRecordEntry'
+        links:
+          $ref: '#/components/schemas/Links'
+    LegalPerson:
+      type: object
+      required: [legalName]
+      properties:
+        legalName:
+          type: array
+          minItems: 1
+          description: Name of a legal person as stated in an official record (Annex I point 1).
+          items:
+            type: string
+    NaturalPerson:
+      type: object
+      description: Name of a natural person as stated in an official record (Annex I point 1). Date and place of birth are not published.
+      properties:
+        givenName:
+          type: string
+        familyName:
+          type: string
+    Identifier:
+      type: object
+      description: One identifier of a WRP (clause A.2.2).
+      required: [identifier, typeCode, semanticIdentifier]
+      properties:
+        identifier:
+          type: string
+          description: The identifier as stated in the official record.
+        type:
+          type: string
+          format: uri
+          description: Identifier type URI of Table A.16, where one is defined.
+          example: http://data.europa.eu/eudi/id/EUID
+        typeCode:
+          type: string
+          description: Identifier type of Table A.16.
+          enum: [EORI, LEI, EUID, VAT, TIN, EXCISE, NTR, PSD, OTHER]
+        country:
+          type: string
+          pattern: '^[A-Z]{2}$'
+          description: Country of the identifier, ISO 3166-1 alpha-2 (EL for Greece).
+        semanticIdentifier:
+          type: string
+          description: The identifier in the semantic identifier syntax of ETSI EN 319 412-1.
+        officialRecord:
+          $ref: '#/components/schemas/OfficialRecord'
+    OfficialRecord:
+      type: object
+      description: Identification data of the official record that states an identifier (Annex I points 1 and 3).
+      required: [register]
+      properties:
+        register:
+          type: string
+          description: Name or type of the official register.
+        authority:
+          type: string
+          description: Authority that keeps the official register.
+        country:
+          type: string
+          pattern: '^[A-Z]{2}$'
+        reference:
+          type: string
+          description: Reference to the entry, for example a register number or a URL.
+    MultiLangString:
+      type: object
+      required: [lang, content]
+      properties:
+        lang:
+          type: string
+          description: Language tag (IETF RFC 5646).
+        content:
+          type: string
+          description: The text in that language.
+    Policy:
+      type: object
+      required: [policyURI]
+      properties:
+        policyURI:
+          type: string
+          format: uri
+        type:
+          type: string
+          description: Type of the policy as specified in TS5.
+    WrpReference:
+      type: object
+      description: >-
+        Reference to a WRP and, where the relation is stated for a service,
+        to one of its services (clause A.2.7). TS5 names this object
+        ServiceReference.
+      required: [identifier]
+      properties:
+        identifier:
+          type: string
+          description: '`wrpId` of the referenced WRP: its identifier in its WRP certificates.'
+        serviceIdentifier:
+          type: string
+          description: '`serviceIdentifier` of a service of the referenced WRP, where the relation is stated for that service.'
+        registryURI:
+          type: string
+          format: uri
+          description: Register identifier of the register of the referenced WRP, where stated.
+        name:
+          type: string
+          description: User-friendly name of the referenced WRP or service.
+    SupervisoryAuthority:
+      type: object
+      description: The competent data protection supervisory authority (clause A.2.8).
+      properties:
+        name:
+          type: string
+        country:
+          type: string
+          pattern: '^[A-Z]{2}$'
+        email:
+          type: array
+          items:
+            type: string
+            format: email
+        phone:
+          type: array
+          items:
+            type: string
+        formURI:
+          type: array
+          description: URLs of web forms, for example to report suspicious requests for attributes.
+          items:
+            type: string
+            format: uri
+      anyOf:
+        - required: [email]
+        - required: [phone]
+        - required: [formURI]
+    Links:
+      type: object
+      description: Relative URLs of related resources.
+      additionalProperties:
+        type: string
+        format: uri-reference
+      properties:
+        self:
+          type: string
+          format: uri-reference
+        wrp:
+          type: string
+          format: uri-reference
+        certificateEvents:
+          type: string
+          format: uri-reference
+
+    # --------------------------------------------------------------- services
+    ServiceStatus:
+      type: string
+      enum: [active, suspended, revoked]
+    ServiceBase:
+      type: object
+      description: >-
+        A service of a WRP (clause A.2.17): a logical grouping of information
+        on the WRP, not a registered entity of its own. It states
+        entitlements, contact information and intermediary relations only
+        where they are specific to it.
+      required:
+        - serviceTradeName
+        - srvDescription
+        - intendedUseIds
+        - providesAttestations
+        - status
+        - createdAt
+      properties:
+        serviceIdentifier:
+          type: string
+          description: >-
+            Identifier of the service, unique within the WRP. It is not used
+            to link access and registration certificates and is distinct from
+            the zone identifier of ETSI EN 319 475.
+        serviceTradeName:
+          type: string
+          description: User-friendly name or trade name of the service.
+        srvDescription:
+          type: array
+          minItems: 1
+          description: Description of the type of services provided, per language (Annex I point 8).
+          items:
+            $ref: '#/components/schemas/MultiLangString'
+        supportURI:
+          type: string
+          format: uri
+          description: Website of the helpdesk or support specific to the service, where stated; otherwise the contact information of the WRP applies.
+        email:
+          type: string
+          format: email
+          description: Contact email address specific to the service, where stated.
+        phone:
+          type: string
+          pattern: '^\+[1-9][0-9]{1,14}$'
+          description: Contact telephone number specific to the service, where stated.
+        entitlements:
+          type: array
+          description: Entitlements associated with the service, where stated; each is an element of `entitlements` of the WRP.
+          items:
+            type: string
+            format: uri
+        subEntitlements:
+          type: array
+          description: Sub-entitlements associated with the service, where stated; each is an element of `subEntitlements` of the WRP.
+          items:
+            type: string
+            format: uri
+        intendedUseIds:
+          type: array
+          description: >-
+            The `intendedUseIdentifier` of every intended use associated with
+            the service. An intended use can be associated with several
+            services.
+          items:
+            type: string
+        providesAttestations:
+          type: array
+          description: Attestation types that the service declares to provide.
+          items:
+            $ref: '#/components/schemas/ProvidedAttestation'
+        issuerPolicies:
+          type: array
+          description: Policies of an attestation provider that registers no intended use, where registered.
+          items:
+            $ref: '#/components/schemas/Policy'
+        usesIntermediaries:
+          type: array
+          description: Intermediaries used for the service, where stated for the service; each is an element of `usesIntermediaries` of the WRP.
+          items:
+            $ref: '#/components/schemas/WrpReference'
+        isIntermediary:
+          type: boolean
+          description: Whether the WRP acts as an intermediary with this service, where stated.
+        servedWRPServices:
+          type: array
+          description: WRPs on whose behalf the service acts as an intermediary, where stated for the service, with their `serviceIdentifier` where stated (clause C.8).
+          items:
+            $ref: '#/components/schemas/WrpReference'
+        status:
+          $ref: '#/components/schemas/ServiceStatus'
+        createdAt:
+          $ref: '#/components/schemas/Date'
+        suspendedAt:
+          $ref: '#/components/schemas/Date'
+        revokedAt:
+          $ref: '#/components/schemas/Date'
+    WalletRelyingPartyService:
+      description: A service of a WRP in a statement (clause A.2.17).
+      allOf:
+        - $ref: '#/components/schemas/ServiceBase'
+    RegisteredService:
+      description: A service of a WRP as stated in a registration record (clause A.2.17).
+      allOf:
+        - $ref: '#/components/schemas/ServiceBase'
+
+    # ---------------------------------------------------------- intended uses
+    IntendedUseStatus:
+      type: string
+      enum: [active, historic]
+      description: '`active` if at least one registration certificate for the intended use is valid at `snapshot.evaluated_at`, otherwise `historic`.'
+    IntendedUse:
+      type: object
+      description: One intended use of a WRP (clause A.2.9).
+      required:
+        - intendedUseIdentifier
+        - purpose
+        - privacyPolicy
+        - credentials
+        - createdAt
+        - wrpId
+        - status
+        - firstRegisteredAt
+        - lastConfirmedAt
+        - certificateFingerprints
+        - currentCertificateFingerprints
+        - links
+      properties:
+        intendedUseIdentifier:
+          type: string
+          description: Technical name of the intended use (Annex I point 9); it stays the same when a registration certificate is reissued (clause C.7).
+        purpose:
+          type: array
+          description: Purpose of the intended use per language (Annex I points 9 and 10).
+          items:
+            $ref: '#/components/schemas/MultiLangString'
+        privacyPolicy:
+          type: array
+          minItems: 1
+          description: Privacy policy of the intended use (Art. 8(2)(g) of (EU) 2025/848).
+          items:
+            $ref: '#/components/schemas/Policy'
+        credentials:
+          type: array
+          description: The attestations and attributes requested for the intended use (Annex I point 9).
+          items:
+            $ref: '#/components/schemas/Credential'
+        createdAt:
+          $ref: '#/components/schemas/Date'
+          description: Date of `firstRegisteredAt`.
+        revokedAt:
+          $ref: '#/components/schemas/Date'
+          description: Date from which no registration certificate for the intended use is valid; present if and only if `status` is `historic`.
+        wrpId:
+          type: string
+          description: '`wrpId` of the WRP.'
+        status:
+          $ref: '#/components/schemas/IntendedUseStatus'
+        firstRegisteredAt:
+          type: string
+          format: date-time
+          description: Publication time of the first registration certificate for the intended use.
+        lastConfirmedAt:
+          type: string
+          format: date-time
+          description: Publication time of the latest registration certificate for the intended use.
+        certificateFingerprints:
+          type: array
+          minItems: 1
+          description: Fingerprints of all registration certificates for the intended use.
+          items:
+            $ref: '#/components/schemas/Fingerprint'
+        currentCertificateFingerprints:
+          type: array
+          description: Fingerprints of the registration certificates for the intended use that are valid at `snapshot.evaluated_at`.
+          items:
+            $ref: '#/components/schemas/Fingerprint'
+        links:
+          $ref: '#/components/schemas/Links'
+    Credential:
+      type: object
+      description: A requested attestation (clause A.2.10).
+      required: [format, meta, claims]
+      properties:
+        format:
+          type: string
+          description: Format identifier of OpenID4VP, for example `dc+sd-jwt` or `mso_mdoc`.
+        meta:
+          $ref: '#/components/schemas/MetaType'
+        claims:
+          type: array
+          items:
+            $ref: '#/components/schemas/Claim'
+    MetaType:
+      type: object
+      description: Attestation type as in `meta` of a DCQL query of OpenID4VP. Exactly one of the two members is present.
+      properties:
+        vct_values:
+          type: array
+          items:
+            type: string
+        doctype_value:
+          type: string
+      oneOf:
+        - required: [vct_values]
+        - required: [doctype_value]
+    Claim:
+      type: object
+      description: A requested attribute (clause A.2.11).
+      required: [path, normalizedPath]
+      properties:
+        path:
+          type: array
+          minItems: 1
+          description: Claims path pointer of OpenID4VP. A null element selects all elements of an array.
+          items:
+            oneOf:
+              - type: string
+              - type: integer
+                minimum: 0
+              - type: 'null'
+        normalizedPath:
+          type: string
+          description: The elements of `path` joined with ".", with null written as "*". The value that `claimPath` is compared with.
+        values:
+          type: array
+          description: Expected values of the claim, where registered.
+          items:
+            oneOf:
+              - type: string
+              - type: integer
+                minimum: 0
+              - type: boolean
+    TrustAuthority:
+      type: object
+      description: Trust framework of an attestation type, as specified in TS5.
+      required: [frameworkType, value]
+      properties:
+        frameworkType:
+          type: string
+          enum: [aki, etsi_tl, openid_federation]
+        value:
+          type: string
+        isLOTE:
+          type: boolean
+    ProvidedAttestation:
+      type: object
+      description: An attestation type that a service declares to provide (clause A.2.12).
+      required: [format, type]
+      properties:
+        format:
+          type: string
+        type:
+          type: string
+          description: The vct for SD-JWT VC, the doctype for mdoc, or the URI of the attestation schema in a catalogue of attestations.
+        trustedAuthorities:
+          type: array
+          items:
+            $ref: '#/components/schemas/TrustAuthority'
+    ProvidedAttestationEntry:
+      description: An entry of `/provided-attestations`.
+      allOf:
+        - $ref: '#/components/schemas/ProvidedAttestation'
+        - type: object
+          required: [wrpId]
+          properties:
+            wrpId:
+              type: string
+            serviceIdentifier:
+              type: string
+
+    # ------------------------------------------- certificates and records
+    CertificateType:
+      type: string
+      enum: [access_certificate, registration_certificate]
+    CertificateStatus:
+      type: string
+      enum: [valid, not_yet_valid, expired, revoked]
+    RevocationReason:
+      type: string
+      description: Reason of a revocation (clause 5.6.1, Table 8).
+      enum:
+        - unspecified
+        - key_compromise
+        - cessation_of_operation
+        - superseded
+        - registration_suspended
+        - registration_cancelled
+    SignedArtifact:
+      type: object
+      description: A certificate or registration record exactly as published in an event of the event log.
+      required: [media_type, encoded]
+      properties:
+        media_type:
+          type: string
+          enum: [application/pkix-cert, application/jwt]
+        encoded:
+          type: string
+          description: >-
+            Base64 (IETF RFC 4648, section 4) of the DER encoding for
+            `application/pkix-cert`; the compact JWS as issued for
+            `application/jwt`.
+    PublishedArtifact:
+      type: object
+      description: A certificate or registration record exactly as published, as an element of a statement.
+      required: [mediaType, encoded]
+      properties:
+        mediaType:
+          type: string
+          enum: [application/pkix-cert, application/jwt]
+        encoded:
+          type: string
+          description: As `encoded` of `SignedArtifact`.
+    Certificate:
+      type: object
+      description: One access or registration certificate of a WRP (clause 5.5.2, clause A.2.13).
+      required:
+        - certificateType
+        - certificateFingerprint
+        - status
+        - validFrom
+        - issuedAt
+        - issuedEventId
+        - issuedSequenceNumber
+        - certificate
+      properties:
+        certificateType:
+          $ref: '#/components/schemas/CertificateType'
+        certificateFingerprint:
+          $ref: '#/components/schemas/Fingerprint'
+        status:
+          $ref: '#/components/schemas/CertificateStatus'
+          description: Status at `snapshot.evaluated_at`.
+        validFrom:
+          type: string
+          format: date-time
+        validUntil:
+          type: string
+          format: date-time
+        issuedAt:
+          type: string
+          format: date-time
+          description: Publication time of the issuance event.
+        issuedEventId:
+          type: string
+          format: uuid
+        issuedSequenceNumber:
+          $ref: '#/components/schemas/SequenceNumber'
+        revokedAt:
+          type: string
+          format: date-time
+        revokedEventId:
+          type: string
+          format: uuid
+        revokedSequenceNumber:
+          $ref: '#/components/schemas/SequenceNumber'
+        revocationReason:
+          $ref: '#/components/schemas/RevocationReason'
+        intendedUseIdentifier:
+          type: string
+          description: Intended use stated by a registration certificate.
+        tokenId:
+          type: string
+          description: '`jti` of a registration certificate; the CWT form of the same certificate carries the same value.'
+        certificate:
+          $ref: '#/components/schemas/PublishedArtifact'
+    RegistrationStatus:
+      type: string
+      enum: [active, suspended, cancelled]
+    RegistrationRecordEntry:
+      type: object
+      description: One registration record of a WRP (clause 5.5.2, clause A.2.14).
+      required: [recordFingerprint, registrationStatus, recordedAt, eventId, sequenceNumber, record]
+      properties:
+        recordFingerprint:
+          $ref: '#/components/schemas/Fingerprint'
+        registrationStatus:
+          $ref: '#/components/schemas/RegistrationStatus'
+        recordedAt:
+          type: string
+          format: date-time
+          description: Publication time of the record event.
+        eventId:
+          type: string
+          format: uuid
+        sequenceNumber:
+          $ref: '#/components/schemas/SequenceNumber'
+        record:
+          allOf:
+            - $ref: '#/components/schemas/PublishedArtifact'
+          description: The record as published, a compact JWS of type `wrp-registration+jwt`.
+          x-jws-payload:
+            $ref: '#/components/schemas/RegistrationRecord'
+    RegistrationRecord:
+      type: object
+      description: >-
+        Payload of a registration record (clause 5.6.2, clause A.2.15): the
+        registrar's signed statement of the registered information of Annex I
+        that does not depend on an intended use, and of the registration
+        status. Signed like a statement (see `CompactJws`) with `typ`
+        `wrp-registration+jwt`. The claims `iss` to `registration_status` are
+        named in snake_case; the registered information uses the element
+        names of the WRP data model.
+      required:
+        - iss
+        - iat
+        - jti
+        - sub
+        - registration_status
+        - country
+        - identifier
+        - supportURI
+        - email
+        - phone
+        - entitlements
+        - subEntitlements
+        - usesIntermediaries
+        - isPSB
+        - registryURI
+      properties:
+        iss:
+          type: string
+          format: uri
+          description: The register identifier.
+        iat:
+          type: integer
+          description: Time of the record, NumericDate, equal to `iat` of the protected header.
+        jti:
+          type: string
+          description: Identifier of the record.
+        sub:
+          type: string
+          description: The `wrpId` of the WRP.
+        registration_status:
+          $ref: '#/components/schemas/RegistrationStatus'
+        legalPerson:
+          $ref: '#/components/schemas/LegalPerson'
+        naturalPerson:
+          $ref: '#/components/schemas/NaturalPerson'
+        tradeName:
+          type: string
+          description: Annex I point 2.
+        country:
+          type: string
+          pattern: '^[A-Z]{2}$'
+          description: Annex I point 6.
+        identifier:
+          type: array
+          minItems: 1
+          description: Annex I points 3 and 6.
+          items:
+            type: object
+            required: [semanticIdentifier]
+            properties:
+              semanticIdentifier:
+                type: string
+              identifier:
+                type: string
+              type:
+                type: string
+                format: uri
+              officialRecord:
+                $ref: '#/components/schemas/OfficialRecord'
+        infoURI:
+          type: array
+          description: Annex I point 5.
+          items:
+            type: string
+            format: uri
+        email:
+          type: array
+          items:
+            type: string
+            format: email
+        phone:
+          type: array
+          items:
+            type: string
+        supportURI:
+          type: array
+          description: Annex I point 7.
+          items:
+            type: string
+            format: uri
+        entitlements:
+          type: array
+          description: Annex I point 12.
+          items:
+            type: string
+            format: uri
+        subEntitlements:
+          type: array
+          description: Annex I point 13.
+          items:
+            type: string
+            format: uri
+        usesIntermediaries:
+          type: array
+          description: Annex I points 14 and 15.
+          items:
+            $ref: '#/components/schemas/WrpReference'
+        isIntermediary:
+          type: boolean
+          description: Whether the WRP is registered to act as an intermediary.
+        actsFor:
+          type: array
+          description: >-
+            Annex I point 16: WRPs that rely on the intermediary, where the
+            registrar records them, in particular those registered in another
+            register.
+          items:
+            $ref: '#/components/schemas/WrpReference'
+        services:
+          type: array
+          description: Services registered for the WRP, where available.
+          items:
+            $ref: '#/components/schemas/RegisteredService'
+        isPSB:
+          type: boolean
+          description: Annex I point 11.
+        supervisoryAuthority:
+          $ref: '#/components/schemas/SupervisoryAuthority'
+        policy:
+          type: array
+          items:
+            $ref: '#/components/schemas/Policy'
+        registryURI:
+          type: string
+          format: uri
+
+    # ------------------------------------------------------------- envelopes
+    WalletRelyingPartyPage:
+      type: object
+      required: [snapshot, summary, data, pagination]
+      properties:
+        snapshot:
+          $ref: '#/components/schemas/Snapshot'
+        summary:
+          type: object
+          required: [matched_wrp_count]
+          properties:
+            matched_wrp_count:
+              type: integer
+              description: Number of matching WRPs in the state, not only on this page.
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/WalletRelyingParty'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+    WalletRelyingPartyResponse:
+      type: object
+      required: [snapshot, data]
+      properties:
+        snapshot:
+          $ref: '#/components/schemas/Snapshot'
+        data:
+          $ref: '#/components/schemas/WalletRelyingParty'
+    IntendedUseCheckResponse:
+      type: object
+      required: [snapshot, data]
+      properties:
+        snapshot:
+          $ref: '#/components/schemas/Snapshot'
+        data:
+          type: object
+          required: [isRegistered]
+          properties:
+            isRegistered:
+              type: boolean
+              description: Whether a matching intended use is registered and active in the register state (API-5.4.2-04).
+            details:
+              type: string
+              description: A text for human readers.
+    IntendedUsePage:
+      type: object
+      required: [snapshot, summary, data, pagination]
+      properties:
+        snapshot:
+          $ref: '#/components/schemas/Snapshot'
+        summary:
+          type: object
+          required: [matched_intended_use_count, matched_wrp_count]
+          properties:
+            matched_intended_use_count:
+              type: integer
+            matched_wrp_count:
+              type: integer
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/IntendedUse'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+    IntendedUseResponse:
+      type: object
+      required: [snapshot, data]
+      properties:
+        snapshot:
+          $ref: '#/components/schemas/Snapshot'
+        data:
+          $ref: '#/components/schemas/IntendedUse'
+    ProvidedAttestationPage:
+      type: object
+      required: [snapshot, summary, data, pagination]
+      properties:
+        snapshot:
+          $ref: '#/components/schemas/Snapshot'
+        summary:
+          type: object
+          required: [matched_attestation_count, matched_wrp_count]
+          properties:
+            matched_attestation_count:
+              type: integer
+            matched_wrp_count:
+              type: integer
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProvidedAttestationEntry'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+
+    # ------------------------------------------------------------- event log
+    EventType:
+      type: string
+      enum: [certificate_issued, certificate_revoked, registration_recorded]
+    Event:
+      type: object
+      description: >-
+        One event of the log (clause 5.6.1). `certificate` is present only in
+        `certificate_issued` events; `certificate_fingerprint`,
+        `effective_at` and `revocation_reason` only in `certificate_revoked`
+        events; `registration_record` only in `registration_recorded` events.
+      required: [event_id, sequence_number, event_type, published_at, wrp_id]
+      properties:
+        event_id:
+          type: string
+          format: uuid
+        sequence_number:
+          $ref: '#/components/schemas/SequenceNumber'
+        event_type:
+          $ref: '#/components/schemas/EventType'
+        published_at:
+          type: string
+          format: date-time
+          description: Time the event was appended to the log.
+        wrp_id:
+          type: string
+          description: The WRP the event names.
+        certificate:
+          $ref: '#/components/schemas/SignedArtifact'
+        certificate_fingerprint:
+          $ref: '#/components/schemas/Fingerprint'
+          description: Fingerprint of the revoked certificate.
+        effective_at:
+          type: string
+          format: date-time
+          description: Time from which the revocation is effective.
+        revocation_reason:
+          $ref: '#/components/schemas/RevocationReason'
+        registration_record:
+          allOf:
+            - $ref: '#/components/schemas/SignedArtifact'
+          description: The registration record, a compact JWS of type `wrp-registration+jwt`.
+          x-jws-payload:
+            $ref: '#/components/schemas/RegistrationRecord'
+    EventLogPage:
+      type: object
+      required: [log_id, log_epoch, through_sequence, data, pagination]
+      properties:
+        log_id:
+          type: string
+        log_epoch:
+          type: integer
+          minimum: 1
+          description: Changes when existing sequence numbers change meaning; replicas then start over.
+        through_sequence:
+          $ref: '#/components/schemas/SequenceNumber'
+          description: Upper bound of this replay; every event up to it was considered.
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Event'
+        pagination:
+          type: object
+          required: [limit, next_after_sequence]
+          properties:
+            limit:
+              type: integer
+            next_after_sequence:
+              description: >-
+                `after_sequence` of the next page (keep `through_sequence`);
+                null when the range up to `through_sequence` is exhausted.
+              oneOf:
+                - $ref: '#/components/schemas/SequenceNumber'
+                - type: 'null'
+    TreeHead:
+      type: object
+      required: [log_id, log_epoch, hash_algorithm, tree_size, root_hash]
+      properties:
+        log_id:
+          type: string
+        log_epoch:
+          type: integer
+          minimum: 1
+        hash_algorithm:
+          type: string
+          const: sha-256
+        tree_size:
+          $ref: '#/components/schemas/SequenceNumber'
+          description: Number of events in the tree, the events with sequence numbers 1 to `tree_size`.
+        root_hash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: Merkle tree hash (IETF RFC 6962, section 2.1), hex.
+        timestamp:
+          type: string
+          format: date-time
+          description: Publication time of the last event in the tree.
+    InclusionProof:
+      type: object
+      required: [log_id, log_epoch, hash_algorithm, tree_size, sequence_number, leaf_index, leaf_hash, audit_path]
+      properties:
+        log_id:
+          type: string
+        log_epoch:
+          type: integer
+          minimum: 1
+        hash_algorithm:
+          type: string
+          const: sha-256
+        tree_size:
+          $ref: '#/components/schemas/SequenceNumber'
+        sequence_number:
+          $ref: '#/components/schemas/SequenceNumber'
+        leaf_index:
+          type: integer
+          minimum: 0
+          description: '`sequence_number` - 1.'
+        leaf_hash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        audit_path:
+          type: array
+          description: Audit path (IETF RFC 6962, section 2.1.1), hex.
+          items:
+            type: string
+            pattern: '^[0-9a-f]{64}$'
+    ConsistencyProof:
+      type: object
+      required: [log_id, log_epoch, hash_algorithm, first_tree_size, second_tree_size, consistency_path]
+      properties:
+        log_id:
+          type: string
+        log_epoch:
+          type: integer
+          minimum: 1
+        hash_algorithm:
+          type: string
+          const: sha-256
+        first_tree_size:
+          $ref: '#/components/schemas/SequenceNumber'
+        second_tree_size:
+          $ref: '#/components/schemas/SequenceNumber'
+        consistency_path:
+          type: array
+          description: Consistency proof (IETF RFC 6962, section 2.1.2), hex.
+          items:
+            type: string
+            pattern: '^[0-9a-f]{64}$'

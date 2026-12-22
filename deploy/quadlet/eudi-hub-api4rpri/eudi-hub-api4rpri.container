@@ -1,0 +1,44 @@
+# Rootless Quadlet unit, laid out like the other projects on the server. Install (see README):
+#   cp -r deploy/quadlet/eudi-hub-api4rpri ~/.config/containers/systemd/
+#   cd ~/.config/containers/systemd/eudi-hub-api4rpri && mv eudi-hub-api4rpri.env.example eudi-hub-api4rpri.env && chmod 600 eudi-hub-api4rpri.env
+#   systemctl --user daemon-reload && systemctl --user start eudi-hub-api4rpri
+[Unit]
+Description=eudi-hub-api4rpri: API4RPRI mirror of the EUDI Hub register (ETSI EN 319 486)
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=eudi-hub-api4rpri
+Image=ghcr.io/cre8/eudi-hub-api4rpri:latest
+# podman auto-update (podman-auto-update.timer) pulls a newer :latest and restarts the service
+AutoUpdate=registry
+EnvironmentFile=%h/.config/containers/systemd/eudi-hub-api4rpri/eudi-hub-api4rpri.env
+Volume=eudi-hub-api4rpri.volume:/data
+# Network of the server's Traefik (networks/root_tr.network, --providers.docker.network=root_tr)
+Network=root_tr.network
+NetworkAlias=eudi-hub-api4rpri
+HealthCmd=wget -q -O /dev/null http://127.0.0.1:3000/status
+HealthInterval=30s
+HealthTimeout=5s
+HealthStartPeriod=20s
+HealthRetries=3
+Label=traefik.enable=true
+Label="traefik.http.routers.api4rpri.rule=Host(`registrar.eudi-wallet.dev`)"
+Label=traefik.http.routers.api4rpri.entrypoints=websecure
+Label=traefik.http.routers.api4rpri.tls=true
+Label=traefik.http.routers.api4rpri.tls.certresolver=myresolver
+# TLS 1.3 only (PRO-5.8-02), once Traefik has a file provider with these options (README):
+# Label=traefik.http.routers.api4rpri.tls.options=tls13@file
+Label=traefik.http.routers.api4rpri.middlewares=api4rpri-headers
+Label=traefik.http.middlewares.api4rpri-headers.headers.stsSeconds=31536000
+Label=traefik.http.middlewares.api4rpri-headers.headers.stsIncludeSubdomains=true
+Label=traefik.http.middlewares.api4rpri-headers.headers.contentTypeNosniff=true
+Label=traefik.http.services.api4rpri.loadbalancer.server.port=3000
+
+[Service]
+Restart=always
+# The first start pulls the image.
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target
