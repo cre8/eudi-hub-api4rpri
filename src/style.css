@@ -366,6 +366,15 @@ main > .loading {
   color: var(--text);
 }
 
+a.badge {
+  text-decoration: none;
+}
+
+a.badge:hover {
+  border-color: var(--link);
+  color: var(--link);
+}
+
 /* The overview's head: a headline with the count, and the search next to it. */
 .hero {
   display: grid;

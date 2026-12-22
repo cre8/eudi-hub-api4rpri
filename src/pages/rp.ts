@@ -1,6 +1,6 @@
 import { type Analytics, rolesOf } from '../lib/analytics.ts';
 import { dataTable } from '../ui/charts.ts';
-import { type Html, L, date, extLink, fmt, html, pick, preferredLang, route } from '../ui/dom.ts';
+import { type Html, L, date, extLink, fmt, html, pick, plural, preferredLang, route } from '../ui/dom.ts';
 import { certKindLabel, familyHref, formatLabel, notFound, pageHeader, roleLabel, statusLabel, useCard } from '../ui/parts.ts';
 
 export function rpPage(a: Analytics, id: string): Html {
@@ -12,14 +12,23 @@ export function rpPage(a: Analytics, id: string): Html {
   const certForUse = new Map(rp.certificates.filter((c) => c.intendedUseId).map((c) => [c.intendedUseId!, c]));
   const valid = certs.filter((c) => c.status === 'valid').length;
   const revoked = certs.filter((c) => c.revokedAt).length;
+  // The role and sector badges open the parties that share them; the search's role filter has a value for each exact role.
+  const role = rolesOf(rp);
+  const roleParam = { verifier: 'verifier-only', issuer: 'issuer-only', both: 'both', none: 'none' }[role];
+  const sameRole = a.rps.filter((r) => rolesOf(r) === role).length;
+  const sameSector = a.rps.filter((r) => r.isPublic === rp.isPublic).length;
+  const badgeLink = (label: string, href: string, n: number) => {
+    const tip = L(`${plural(n, 'organisation', 'organisations')} in the register`, `${plural(n, 'Organisation', 'Organisationen')} im Register`);
+    return html`<a class="badge" href="${href}" data-tip="${tip}" aria-label="${label}: ${tip}">${label}</a>`;
+  };
 
   return html`
     ${pageHeader(
       rp.name,
       pick(rp.description) || undefined,
       html`<p class="badges">
-      <span class="badge">${roleLabel(rolesOf(rp))}</span>
-      <span class="badge">${rp.isPublic ? L('Public sector', 'Öffentliche Stelle') : L('Private', 'Privat')}</span>
+      ${badgeLink(roleLabel(role), route('search', { role: roleParam }), sameRole)}
+      ${badgeLink(rp.isPublic ? L('Public sector', 'Öffentliche Stelle') : L('Private', 'Privat'), route('search', { sector: rp.isPublic ? 'public' : 'private' }), sameSector)}
       <span class="badge">${rp.country}</span>
       <span class="badge">${L('Status', 'Status')}: ${statusLabel(rp.status)}</span>
       ${rp.entitlements.map((e) => html`<span class="badge" title="${L('ETSI TS 119 475 entitlement', 'Berechtigung nach ETSI TS 119 475')}">${e.replace(/_/g, ' ')}</span>`)}
