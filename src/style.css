@@ -683,6 +683,21 @@ a.tile:hover .tile-label {
   margin-left: 0.3rem;
 }
 
+.legend a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--axis);
+}
+
+.legend a:hover {
+  color: var(--link);
+  text-decoration-color: currentColor;
+}
+
+.legend a:hover b {
+  color: inherit;
+}
+
 /* Ranked rows: label and value on one line, a thin bar below. */
 .chart figcaption {
   margin-bottom: 0.25rem;

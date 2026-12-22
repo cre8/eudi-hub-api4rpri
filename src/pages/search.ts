@@ -61,6 +61,8 @@ function matchesFilters(rp: RelyingParty, p: SearchParams): boolean {
   if (p.role === 'verifier' && !rp.roles.verifier) return false;
   if (p.role === 'issuer' && !rp.roles.issuer) return false;
   if (p.role === 'both' || p.role === 'none') if (role !== p.role) return false;
+  if (p.role === 'verifier-only' && role !== 'verifier') return false;
+  if (p.role === 'issuer-only' && role !== 'issuer') return false;
   if (p.sector === 'public' && !rp.isPublic) return false;
   if (p.sector === 'private' && rp.isPublic) return false;
   if (p.authority && rp.authority?.name !== p.authority) return false;
@@ -99,6 +101,8 @@ export function searchPage(a: Analytics, p: SearchParams): Html {
         ${select('role', L('Role', 'Rolle'), p.role, [
           ['verifier', L('Requests credentials', 'Fragt Nachweise an')],
           ['issuer', L('Issues attestations', 'Stellt Nachweise aus')],
+          ['verifier-only', roleLabel('verifier')],
+          ['issuer-only', roleLabel('issuer')],
           ['both', roleLabel('both')],
           ['none', roleLabel('none')],
         ])}

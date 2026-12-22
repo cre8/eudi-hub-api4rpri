@@ -171,6 +171,8 @@ export interface SplitPart {
   value: number;
   /** A CSS colour, normally one of the --tone-* variables. */
   color: string;
+  /** Where the legend entry links to. Not for a tile that is a link itself. */
+  href?: string;
 }
 
 export interface Tile {
@@ -192,14 +194,18 @@ export function statTiles(tiles: Tile[]): Html {
       ${t.split ? splitBar(t.split) : ''}
       ${t.note ? html`<span class="tile-note">${t.note}</span>` : ''}`;
     const cls = `tile${t.split ? ' tile-wide' : ''}`;
-    return t.href ? html`<a class="${cls}" href="${t.href}">${body}</a>` : html`<div class="${cls}">${body}</div>`;
+    // A split's legend can carry links, and links must not nest: such a tile is never a link.
+    return t.href && !t.split ? html`<a class="${cls}" href="${t.href}">${body}</a>` : html`<div class="${cls}">${body}</div>`;
   })}</div>`;
 }
 
 function splitBar(parts: SplitPart[]): Html {
   const shown = parts.filter((p) => p.value > 0);
   return html`<span class="split" aria-hidden="true">${shown.map((p) => html`<i style="--n:${p.value};--c:${p.color}"></i>`)}</span>
-    <ul class="legend">${parts.map((p) => html`<li style="--c:${p.color}">${p.label}<b>${fmt(p.value)}</b></li>`)}</ul>`;
+    <ul class="legend">${parts.map((p) => {
+      const entry = html`${p.label}<b>${fmt(p.value)}</b>`;
+      return html`<li style="--c:${p.color}">${p.href ? html`<a href="${p.href}">${entry}</a>` : entry}</li>`;
+    })}</ul>`;
 }
 
 /** One tooltip for the whole page, fed by data-tip on hover and keyboard focus. */

@@ -68,10 +68,10 @@ export function overviewPage(a: Analytics): Html {
         label: L('Relying parties by role', 'Vertrauende Beteiligte nach Rolle'),
         value: a.rps.length,
         split: [
-          { label: L('Request only', 'Fragen nur an'), value: roles.verifier, color: 'var(--accent)' },
-          { label: L('Request and issue', 'Fragen an und stellen aus'), value: roles.both, color: 'var(--tone-party)' },
-          { label: L('Issue only', 'Stellen nur aus'), value: roles.issuer, color: 'var(--tone-issue)' },
-          { label: L('Nothing declared yet', 'Noch nichts angegeben'), value: roles.none, color: 'var(--column)' },
+          { label: L('Request only', 'Fragen nur an'), value: roles.verifier, color: 'var(--accent)', href: route('search', { role: 'verifier-only' }) },
+          { label: L('Request and issue', 'Fragen an und stellen aus'), value: roles.both, color: 'var(--tone-party)', href: route('search', { role: 'both' }) },
+          { label: L('Issue only', 'Stellen nur aus'), value: roles.issuer, color: 'var(--tone-issue)', href: route('search', { role: 'issuer-only' }) },
+          { label: L('Nothing declared yet', 'Noch nichts angegeben'), value: roles.none, color: 'var(--column)', href: route('search', { role: 'none' }) },
         ],
       },
       {
