@@ -45,20 +45,20 @@ Update to the latest image: `podman auto-update` (or enable `systemctl --user en
 - Alternative without Quadlet: `cp .env.example .env && podman-compose up -d` uses `docker-compose.yml` with the same labels. Containers started that way are not restarted after a reboot unless `podman-restart.service` is enabled.
 - To use registrar-issued signing keys: add `Volume=%h/eudi-hub-api4rpri-keys:/keys:ro,Z` and set the three `SIGNING_*` paths in the env file.
 
-### Before the first start
+### Server prerequisites
 
-1. **DNS:** `registrar.eudi-wallet.dev` is proxied by Cloudflare (orange cloud), unlike `sandbox`/`catalogue.eudi-wallet.dev`, which point straight at the server (152.53.158.140). `myresolver` uses the TLS-ALPN challenge, which cannot succeed through the Cloudflare proxy. Switch the record to *DNS only* pointing at 152.53.158.140, like the others. If it stays proxied, Traefik gets no certificate.
-2. **TLS 1.3 only (PRO-5.8-02):** Traefik currently uses its default TLS options, which also allow TLS 1.2. Traefik v2 cannot define TLS options through labels, only through a file provider. This changes the shared Traefik:
+1. **DNS:** `registrar.eudi-wallet.dev` must be *DNS only* (not Cloudflare-proxied) and point at the server, because `myresolver` uses the TLS-ALPN challenge. Traefik v2 does not retry a failed certificate request by itself; restarting this service makes it ask again.
+2. **TLS 1.3 only (PRO-5.8-02):** the router sets `tls.options=tls13@file`, which needs Traefik's file provider with these options. Set up on the server on 2026-12-22:
 
    ```yaml
-   # e.g. /home/mimo/traefik-dyn/tls.yml, mounted into Traefik at /etc/traefik/dyn
+   # /home/mimo/traefik-dyn/tls.yml, mounted read-only into Traefik at /etc/traefik/dyn
    tls:
      options:
        tls13:
          minVersion: VersionTLS13
    ```
 
-   Add `--providers.file.directory=/etc/traefik/dyn` and the mount to the Traefik container, then uncomment the `tls.options=tls13@file` label in `eudi-hub-api4rpri.container`. Only this router is affected; the other sites keep their settings. Tested: TLS 1.2 is then refused.
+   `core/core-traefik.container` has `Volume=/home/mimo/traefik-dyn:/etc/traefik/dyn:ro` and `--providers.file.directory=/etc/traefik/dyn --providers.file.watch=true` in `Exec=`. Without them the router has an unknown TLS option and Traefik falls back to its defaults. Only this router uses `tls13`; the other sites keep their settings.
 
 Tested in a rootless Podman VM with this layout, Traefik v2.11 and these units: the container becomes healthy, all 113 e2e checks pass through Traefik, and a restart keeps `log_id` and the events.
 
@@ -114,7 +114,7 @@ Records come before issuances, and issuances before revocations (PRO-5.6.2-02/03
 - 3 hub intended uses without a registration certificate do not appear (Annex C derives intended uses from certificates only). 23 registration certificates without `intended_use_id` state no intended use.
 - One service per WRP, because the hub has no service concept.
 - Partial matching approximates Unicode full case folding with upper- then lower-casing (handles ß → ss).
-- TLS 1.3 (PRO-5.8-02) and rate limiting are for the reverse proxy in front.
+- TLS 1.3 (PRO-5.8-02) is enforced by Traefik (see Server prerequisites); rate limiting is left to the reverse proxy.
 
 ## Where the draft text and api4rpri.yaml 0.0.6 differ
 
