@@ -114,7 +114,7 @@ export function changesPage(a: Analytics, p: ChangesParams = {}): Html {
   // The parties behind a month's events, in the search. Only for all events: a filtered month counts fewer.
   const parties = (ym: string) => {
     const size = partiesChangedIn(a, ym).size;
-    return size ? html` <a class="month-parties" href="${route('search', { changed: ym })}">${plural(size, L('organisation', 'Organisation'), L('organisations', 'Organisationen'))}</a>` : '';
+    return size ? html` <a class="head-parties" href="${route('search', { changed: ym })}">${plural(size, L('organisation', 'Organisation'), L('organisations', 'Organisationen'))}</a>` : '';
   };
   const select = (name: string, label: string, value: string | undefined, options: [string, string][]) =>
     html`<label class="filter"><span>${label}</span><select name="${name}">

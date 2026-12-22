@@ -5,6 +5,7 @@ import type { RelyingParty } from '../lib/types.ts';
 import { type Html, L, html, pick, plural, route, truncate } from '../ui/dom.ts';
 import { catLabel, pageHeader, roleLabel, rpHref, useCard } from '../ui/parts.ts';
 import { eventMonths, monthName, partiesChangedIn } from './changes.ts';
+import { findingRules, partiesWithFinding } from './quality.ts';
 
 interface Doc {
   id: string;
@@ -61,6 +62,8 @@ export interface SearchParams {
   category?: string;
   /** A month (YYYY-MM) in which the Changes page lists an event of the party. */
   changed?: string;
+  /** A data quality rule the party has a finding of. */
+  finding?: string;
 }
 
 function matchesFilters(rp: RelyingParty, p: SearchParams): boolean {
@@ -93,7 +96,10 @@ export function searchPage(a: Analytics, p: SearchParams): Html {
   const q = (p.q ?? '').trim();
   const ids = q ? indexFor(a).search(q).map((r) => r.id as string) : a.rps.map((r) => r.id);
   const changed = p.changed ? partiesChangedIn(a, p.changed) : undefined;
-  const results = ids.map((id) => a.rp(id)!).filter((rp) => matchesFilters(rp, p) && (!changed || changed.has(rp.id)));
+  const finding = p.finding ? partiesWithFinding(a, p.finding) : undefined;
+  const results = ids
+    .map((id) => a.rp(id)!)
+    .filter((rp) => matchesFilters(rp, p) && (!changed || changed.has(rp.id)) && (!finding || finding.has(rp.id)));
   const authorities = [...new Set(a.rps.map((r) => r.authority?.name).filter((n): n is string => Boolean(n)))].sort();
   const families = a.familiesByDemand();
 
@@ -125,6 +131,7 @@ export function searchPage(a: Analytics, p: SearchParams): Html {
         ${select('category', L('Purpose', 'Zweck'), p.category, [...CATEGORIES, OTHER_CATEGORY].map((c) => [c.id, catLabel(c.id)]))}
         ${select('authority', L('Data protection authority', 'Datenschutzaufsicht'), p.authority, authorities.map((n) => [n, n]))}
         ${select('changed', L('Changed in', 'Geändert im'), p.changed, eventMonths(a).map((ym) => [ym, monthName(ym)]))}
+        ${select('finding', L('Data quality', 'Datenqualität'), p.finding, findingRules(a))}
       </div>
     </form>
     <p class="result-count" role="status">${plural(results.length, L('relying party', 'vertrauender Beteiligter'), L('relying parties', 'vertrauende Beteiligte'))}</p>

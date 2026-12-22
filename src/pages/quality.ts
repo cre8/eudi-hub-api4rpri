@@ -2,14 +2,30 @@ import type { Analytics } from '../lib/analytics.ts';
 import { CLAIM_PARENTS } from '../lib/fields.ts';
 import { QUALITY_RULES } from '../lib/quality.ts';
 import { dataTable } from '../ui/charts.ts';
-import { type Html, L, LH, html, preferredLang } from '../ui/dom.ts';
+import { type Html, L, LH, html, plural, preferredLang, route } from '../ui/dom.ts';
 import { familyHref, pageHeader, rpHref } from '../ui/parts.ts';
+
+/** The parties in the register with a finding of the rule: what the search's "Data quality" filter lists. */
+export function partiesWithFinding(a: Analytics, rule: string): Set<string> {
+  return new Set(a.register.quality.filter((q) => q.rule === rule && a.rp(q.rpId)).map((q) => q.rpId));
+}
+
+/** The rules with findings, as [id, label] in the order of QUALITY_RULES. */
+export const findingRules = (a: Analytics): [string, string][] =>
+  Object.keys(QUALITY_RULES)
+    .filter((r) => a.register.quality.some((q) => q.rule === r))
+    .map((r) => [r, QUALITY_RULES[r]![preferredLang()]]);
 
 export function qualityPage(a: Analytics): Html {
   const { quality, families, claimAliases } = a.register;
   const lang = preferredLang();
   const rules = Object.keys(QUALITY_RULES).filter((r) => quality.some((q) => q.rule === r));
   const ruleLabel = (r: string) => QUALITY_RULES[r]![lang];
+  // The numbers count findings; a party can have several of one kind. The search lists the parties.
+  const parties = (r: string) => {
+    const size = partiesWithFinding(a, r).size;
+    return size ? html` <a class="head-parties" href="${route('search', { finding: r })}">${plural(size, L('organisation', 'Organisation'), L('organisations', 'Organisationen'))}</a>` : '';
+  };
   return html`
     ${pageHeader(
       L('Data quality', 'Datenqualität'),
@@ -23,7 +39,7 @@ export function qualityPage(a: Analytics): Html {
     )}</ul></nav>
     ${rules.map(
       (r) => html`<section class="card" id="rule-${r}">
-        <h2>${ruleLabel(r)} <span class="count">${quality.filter((q) => q.rule === r).length}</span></h2>
+        <h2>${ruleLabel(r)} <span class="count">${quality.filter((q) => q.rule === r).length}</span>${parties(r)}</h2>
         ${dataTable({
           head: [L('Party', 'Beteiligter'), L('Finding', 'Befund')],
           rows: quality
