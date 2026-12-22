@@ -179,7 +179,10 @@ export interface Tile {
   label: string;
   value: number | string;
   note?: string;
+  /** Where the label and value link to. */
   href?: string;
+  /** Makes the note a link of its own, e.g. to the search behind a number in it. */
+  noteHref?: string;
   /** A short change next to the value, e.g. "+22 in 7 days". */
   delta?: string;
   /** Parts of the value, drawn as one proportional bar with a legend. Makes the tile wide. */
@@ -189,13 +192,14 @@ export interface Tile {
 /** Key figures in one ruled strip. */
 export function statTiles(tiles: Tile[]): Html {
   return html`<div class="tiles">${tiles.map((t) => {
-    const body = html`<span class="tile-label">${t.label}</span>
-      <span class="tile-value">${typeof t.value === 'number' ? fmt(t.value) : t.value}${t.delta ? html`<span class="tile-delta">${t.delta}</span>` : ''}</span>
-      ${t.split ? splitBar(t.split) : ''}
-      ${t.note ? html`<span class="tile-note">${t.note}</span>` : ''}`;
-    const cls = `tile${t.split ? ' tile-wide' : ''}`;
-    // A split's legend can carry links, and links must not nest: such a tile is never a link.
-    return t.href && !t.split ? html`<a class="${cls}" href="${t.href}">${body}</a>` : html`<div class="${cls}">${body}</div>`;
+    const head = html`<span class="tile-label">${t.label}</span>
+      <span class="tile-value">${typeof t.value === 'number' ? fmt(t.value) : t.value}${t.delta ? html`<span class="tile-delta">${t.delta}</span>` : ''}</span>`;
+    // Only label and value form the tile's link: the legend and the note can carry links of their own, and links must not nest.
+    const note = t.note ? html`<span class="tile-note">${t.noteHref ? html`<a href="${t.noteHref}">${t.note}</a>` : t.note}</span>` : '';
+    return html`<div class="tile${t.split ? ' tile-wide' : ''}">
+      ${t.href ? html`<a class="tile-main" href="${t.href}">${head}</a>` : html`<span class="tile-main">${head}</span>`}
+      ${t.split ? splitBar(t.split) : ''}${note}
+    </div>`;
   })}</div>`;
 }
 

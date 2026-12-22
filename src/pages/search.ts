@@ -53,6 +53,8 @@ export interface SearchParams {
   sector?: string;
   authority?: string;
   family?: string;
+  /** A credential family the party asks for in an intended use; `family` also matches parties that issue it. */
+  asks?: string;
   category?: string;
 }
 
@@ -67,6 +69,7 @@ function matchesFilters(rp: RelyingParty, p: SearchParams): boolean {
   if (p.sector === 'private' && rp.isPublic) return false;
   if (p.authority && rp.authority?.name !== p.authority) return false;
   if (p.family && !rp.uses.some((u) => u.credentials.some((c) => c.family === p.family)) && !rp.provides.some((x) => x.family === p.family)) return false;
+  if (p.asks && !rp.uses.some((u) => u.credentials.some((c) => c.family === p.asks))) return false;
   if (p.category && !rp.uses.some((u) => u.categories.includes(p.category!))) return false;
   return true;
 }
@@ -108,6 +111,7 @@ export function searchPage(a: Analytics, p: SearchParams): Html {
         ])}
         ${select('sector', L('Sector', 'Sektor'), p.sector, [['public', L('Public sector', 'Öffentliche Stelle')], ['private', L('Private', 'Privat')]])}
         ${select('family', L('Credential', 'Nachweis'), p.family, families.map((f) => [f.family.id, a.familyLabel(f.family.id)]))}
+        ${select('asks', L('Asks for', 'Fragt an'), p.asks, families.filter((f) => f.requestedBy.size > 0).map((f) => [f.family.id, a.familyLabel(f.family.id)]))}
         ${select('category', L('Purpose', 'Zweck'), p.category, [...CATEGORIES, OTHER_CATEGORY].map((c) => [c.id, catLabel(c.id)]))}
         ${select('authority', L('Data protection authority', 'Datenschutzaufsicht'), p.authority, authorities.map((n) => [n, n]))}
       </div>
@@ -121,6 +125,7 @@ function resultCard(a: Analytics, rp: RelyingParty, p: SearchParams, q: string):
   const uses = rp.uses.filter(
     (u) =>
       (!p.family || u.credentials.some((c) => c.family === p.family)) &&
+      (!p.asks || u.credentials.some((c) => c.family === p.asks)) &&
       (!p.category || u.categories.includes(p.category)),
   );
   const shown = terms.length

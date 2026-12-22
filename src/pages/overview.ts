@@ -84,8 +84,9 @@ export function overviewPage(a: Analytics): Html {
         label: L('Intended uses', 'Beabsichtigte Verwendungen'),
         value: a.uses.length,
         delta: lastSevenDays > 0 ? L(`+${fmt(lastSevenDays)} in 7 days`, `+${fmt(lastSevenDays)} in 7 Tagen`) : undefined,
-        note: L('purposes with the credentials they ask for', 'Zwecke mit den angefragten Nachweisen'),
+        note: L(`purposes declared by ${fmt(verifiers)} organisations`, `Zwecke, angegeben von ${fmt(verifiers)} Organisationen`),
         href: route('fields'),
+        noteHref: route('search', { role: 'verifier' }),
       },
       {
         label: L('Credential kinds', 'Arten von Nachweisen'),
@@ -97,6 +98,7 @@ export function overviewPage(a: Analytics): Html {
             )
           : undefined,
         href: route('credentials'),
+        noteHref: topFamily ? route('search', { asks: topFamily.family.id }) : undefined,
       },
     ])}
     <div class="grid-2">
