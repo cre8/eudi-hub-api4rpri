@@ -1,7 +1,7 @@
 import { type Analytics, rolesOf, weekOf, weeksBetween } from '../lib/analytics.ts';
 import { CATEGORIES, OTHER_CATEGORY } from '../lib/categories.ts';
 import { columns, figure, hbar, statTiles } from '../ui/charts.ts';
-import { type Html, L, LH, date, fmt, html, pct, route, shortDate } from '../ui/dom.ts';
+import { type Html, L, LH, date, dateTime, fmt, html, pct, route, shortDate } from '../ui/dom.ts';
 import { catLabel, claimHref, familyHref } from '../ui/parts.ts';
 import { eventList } from './changes.ts';
 
@@ -53,8 +53,8 @@ export function overviewPage(a: Analytics): Html {
       </div>
       <div>
         <p class="lead">${LH(
-          html`Who is registered to request or issue credentials, what they ask for and why. Read nightly from the ${apiLink}, register state of ${date(a.register.syncedAt)}. Purposes are declared by the organisations and not verified by the registrar; the public sector flag comes from the legal form stored in ELSTER and may be wrong for now.`,
-          html`Wer registriert ist, um Nachweise anzufragen oder auszustellen, was angefragt wird und wozu. Nächtlich gelesen aus der ${apiLink}, Registerstand ${date(a.register.syncedAt)}. Die Zwecke geben die Organisationen selbst an, die Registrierungsstelle prüft sie nicht; die Angabe „öffentliche Stelle“ stammt aus der in ELSTER hinterlegten Rechtsform und kann vorerst falsch sein.`,
+          html`Who is registered to request or issue credentials, what they ask for and why. Read nightly from the ${apiLink}, register state of ${dateTime(a.register.syncedAt)}. Purposes are declared by the organisations and not verified by the registrar; the public sector flag comes from the legal form stored in ELSTER and may be wrong for now.`,
+          html`Wer registriert ist, um Nachweise anzufragen oder auszustellen, was angefragt wird und wozu. Nächtlich gelesen aus der ${apiLink}, Registerstand ${dateTime(a.register.syncedAt)}. Die Zwecke geben die Organisationen selbst an, die Registrierungsstelle prüft sie nicht; die Angabe „öffentliche Stelle“ stammt aus der in ELSTER hinterlegten Rechtsform und kann vorerst falsch sein.`,
         )}</p>
         <form class="hero-search" role="search" data-go>
           <label class="visually-hidden" for="hero-q">${L('Search the register', 'Register durchsuchen')}</label>
