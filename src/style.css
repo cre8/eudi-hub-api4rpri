@@ -1029,11 +1029,35 @@ a.pair-line:hover .hbar-value {
   stroke-width: 2;
 }
 
-.graph-node:hover text:not(.counts) {
+a.graph-node:hover text,
+.graph .name-link:hover text {
   fill: var(--link);
   text-decoration: underline;
 }
 
+.graph .head-link text {
+  text-decoration: underline;
+  text-decoration-color: var(--axis);
+}
+
+.graph .counts a {
+  fill: var(--text);
+  text-decoration: underline;
+  text-decoration-color: var(--axis);
+}
+
+.graph .counts a:hover,
+.graph .head-link:hover text {
+  fill: var(--link);
+  text-decoration: underline;
+}
+
+.graph .head-count {
+  font-family: var(--mono);
+  fill: var(--text-2);
+}
+
+.graph a:focus-visible,
 .graph-node:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;

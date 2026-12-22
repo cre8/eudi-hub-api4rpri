@@ -1,6 +1,6 @@
 import type { Analytics } from '../lib/analytics.ts';
 import type { EcosystemGraph, GraphEdge, GraphNode } from '../lib/graph.ts';
-import { type Html, L, fmt, html, plural, truncate } from './dom.ts';
+import { type Html, L, fmt, html, plural, route, truncate } from './dom.ts';
 import { familyHref, rpHref } from './parts.ts';
 
 const W = 1120;
@@ -44,26 +44,42 @@ export function ecosystemChart(a: Analytics, g: EcosystemGraph): Html {
     </a>`;
   };
 
+  // The box is a group, not a link: its name opens the credential page and each count opens the search behind it, and links must not nest.
   const credential = (n: GraphNode) => {
     const s = a.families.get(n.id)!;
     const label = a.familyLabel(n.id);
-    const counts = L(
-      `${plural(s.providedBy.size, 'issuer', 'issuers')} · ${fmt(s.requestedBy.size)} asking`,
-      `${fmt(s.providedBy.size)} Aussteller · ${plural(s.requestedBy.size, 'Anfragender', 'Anfragende')}`,
+    const count = (v: number, text: string, tip: string, params: Record<string, string>) =>
+      v > 0 ? html`<a href="${route('search', params)}" data-tip="${tip}" aria-label="${tip}">${text}</a>` : html`<tspan>${text}</tspan>`;
+    const issued = count(
+      s.providedBy.size,
+      L(plural(s.providedBy.size, 'issuer', 'issuers'), `${fmt(s.providedBy.size)} Aussteller`),
+      L(`${label}: issued by ${plural(s.providedBy.size, 'party', 'parties')}`, `${label}: ausgestellt von ${plural(s.providedBy.size, 'Beteiligtem', 'Beteiligten')}`),
+      { issues: n.id },
     );
-    const tip = `${label}: ${counts}`;
+    const asking = count(
+      s.requestedBy.size,
+      L(`${fmt(s.requestedBy.size)} asking`, plural(s.requestedBy.size, 'Anfragender', 'Anfragende')),
+      L(`${label}: asked for by ${plural(s.requestedBy.size, 'party', 'parties')}`, `${label}: angefragt von ${plural(s.requestedBy.size, 'Beteiligtem', 'Beteiligten')}`),
+      { asks: n.id },
+    );
     const y = n.y + TOP;
-    return html`<a class="graph-node credential" href="${familyHref(n.id)}" data-family="${n.id}" data-tip="${tip}" aria-label="${tip}">
+    return html`<g class="graph-node credential" data-family="${n.id}">
       <rect class="box" x="${BOX_L}" y="${y - BOX.h / 2}" width="${BOX.w}" height="${BOX.h}" rx="4"/>
-      <text class="name" x="${W / 2}" y="${y - 3}" text-anchor="middle">${truncate(label, 31)}</text>
-      <text class="counts" x="${W / 2}" y="${y + 13}" text-anchor="middle">${counts}</text>
-    </a>`;
+      <a class="name-link" href="${familyHref(n.id)}" data-tip="${label}"><text class="name" x="${W / 2}" y="${y - 3}" text-anchor="middle">${truncate(label, 31)}</text></a>
+      <text class="counts" x="${W / 2}" y="${y + 13}" text-anchor="middle">${issued} · ${asking}</text>
+    </g>`;
   };
 
-  const head = (x: number, anchor: string, text: string) => html`<text class="graph-head" x="${x}" y="14" text-anchor="${anchor}">${text}</text>`;
+  // A column head links to the search only where that search lists exactly the parties of the column.
+  const head = (x: number, anchor: string, text: string, n?: number, params?: Record<string, string>, matches?: number) => {
+    const label = html`<text class="graph-head" x="${x}" y="14" text-anchor="${anchor}">${text}${n === undefined ? '' : html` <tspan class="head-count">${fmt(n)}</tspan>`}</text>`;
+    return params && n === matches ? html`<a class="head-link" href="${route('search', params)}">${label}</a>` : label;
+  };
+  const issuing = a.rps.filter((rp) => rp.roles.issuer).length;
+  const requesting = a.rps.filter((rp) => rp.roles.verifier).length;
   return html`<ul class="legend" aria-hidden="true"><li style="--c:var(--tone-issue)">${L('Issues', 'Stellt aus')}</li><li style="--c:var(--accent)">${L('Asks for', 'Fragt an')}</li></ul>
   <div class="graph-wrap"><svg class="graph" viewBox="0 0 ${W} ${Math.ceil(g.height + TOP)}" role="group" aria-label="${L('Issuers, credentials and the parties asking for them', 'Aussteller, Nachweise und die Beteiligten, die sie anfragen')}">
-    ${head(ISSUER_X + 5, 'end', L('Issuers', 'Aussteller'))}${head(W / 2, 'middle', L('Credentials', 'Nachweise'))}${head(CONSUMER_X - 5, 'start', L('Asking parties', 'Anfragende Beteiligte'))}
+    ${head(ISSUER_X + 5, 'end', L('Issuers', 'Aussteller'), g.issuers.length, { role: 'issuer' }, issuing)}${head(W / 2, 'middle', L('Credentials', 'Nachweise'))}${head(CONSUMER_X - 5, 'start', L('Asking parties', 'Anfragende Beteiligte'), g.consumers.length, { role: 'verifier' }, requesting)}
     <g aria-hidden="true">${g.edges.map(line)}</g>
     ${g.issuers.map(party('issues'))}${g.credentials.map(credential)}${g.consumers.map(party('asks'))}
   </svg></div>`;
