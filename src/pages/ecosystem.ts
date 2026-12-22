@@ -90,6 +90,13 @@ export function ecosystemPage(a: Analytics): Html {
           href: familyHref(f.family.id),
           a: f.providedBy.size,
           b: f.requestedBy.size,
+          hrefA: route('search', { issues: f.family.id }),
+          hrefB: route('search', { asks: f.family.id }),
+          tipA: L(`${a.familyLabel(f.family.id)}: issued by ${fmt(f.providedBy.size)} parties`, `${a.familyLabel(f.family.id)}: ausgestellt von ${fmt(f.providedBy.size)} Beteiligten`),
+          tipB: L(
+            `${a.familyLabel(f.family.id)}: asked for by ${fmt(f.requestedBy.size)} parties in ${fmt(f.uses)} intended uses`,
+            `${a.familyLabel(f.family.id)}: angefragt von ${fmt(f.requestedBy.size)} Beteiligten in ${fmt(f.uses)} beabsichtigten Verwendungen`,
+          ),
           tip: L(
             `${a.familyLabel(f.family.id)}: issued by ${fmt(f.providedBy.size)}, asked for by ${fmt(f.requestedBy.size)} parties in ${fmt(f.uses)} intended uses`,
             `${a.familyLabel(f.family.id)}: ausgestellt von ${fmt(f.providedBy.size)}, angefragt von ${fmt(f.requestedBy.size)} Beteiligten in ${fmt(f.uses)} beabsichtigten Verwendungen`,

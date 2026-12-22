@@ -86,7 +86,7 @@ export function credentialPage(a: Analytics, id: string): Html {
     ${statTiles([
       { label: L('Requested by', 'Angefragt von'), value: stats.requestedBy.size, note: L('relying parties', 'vertrauenden Beteiligten'), href: route('search', { asks: id }) },
       { label: L('Intended uses', 'Beabsichtigte Verwendungen'), value: stats.uses },
-      { label: L('Issued by', 'Ausgestellt von'), value: stats.providedBy.size, note: L('registered parties', 'registrierten Beteiligten') },
+      { label: L('Issued by', 'Ausgestellt von'), value: stats.providedBy.size, note: L('registered parties', 'registrierten Beteiligten'), href: stats.providedBy.size ? route('search', { issues: id }) : undefined },
     ])}
     <section class="card">
       <h2>${L('Types', 'Typen')}</h2>

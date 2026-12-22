@@ -149,16 +149,30 @@ export interface Pair {
   a: number;
   b: number;
   tip: string;
+  /** Links of the two bars, e.g. to the search behind each number. With them, the label alone carries `href`. */
+  hrefA?: string;
+  hrefB?: string;
+  tipA?: string;
+  tipB?: string;
 }
 
 /** Two values per row on one scale, e.g. who issues and who asks for a credential. */
 export function pairedBars(rows: Pair[], legend: { a: string; b: string }): Html {
   if (rows.length === 0) return html`<p class="empty">${L('Nothing to show.', 'Keine Daten.')}</p>`;
   const max = Math.max(1, ...rows.flatMap((r) => [r.a, r.b]));
-  const bar = (v: number, cls: string) =>
-    html`<span class="pair-line"><span class="hbar-track"><span class="hbar-bar ${cls}${v === 0 ? ' zero' : ''}" style="--w:${((v / max) * 100).toFixed(2)}%"></span></span><span class="hbar-value">${fmt(v)}</span></span>`;
+  const line = (v: number, cls: string) =>
+    html`<span class="hbar-track"><span class="hbar-bar ${cls}${v === 0 ? ' zero' : ''}" style="--w:${((v / max) * 100).toFixed(2)}%"></span></span><span class="hbar-value">${fmt(v)}</span>`;
+  const bar = (v: number, cls: string, href?: string, tip?: string) =>
+    href && v > 0
+      ? html`<a class="pair-line" href="${href}" data-tip="${tip ?? ''}" aria-label="${tip ?? ''}">${line(v, cls)}</a>`
+      : html`<span class="pair-line">${line(v, cls)}</span>`;
   return html`<ul class="legend pair-legend" aria-hidden="true"><li style="--c:var(--tone-issue)">${legend.a}</li><li style="--c:var(--accent)">${legend.b}</li></ul>
   <ul class="hbar pairs">${rows.map((r) => {
+    if (r.hrefA || r.hrefB) {
+      // Each bar is a link of its own, so the row is not one: links must not nest.
+      const label = r.href ? html`<a class="hbar-label" href="${r.href}" title="${r.label}">${r.label}</a>` : html`<span class="hbar-label" title="${r.label}">${r.label}</span>`;
+      return html`<li><div class="hbar-row pair-row pair-split">${label}<span class="pair-bars">${bar(r.a, 'pair-a', r.hrefA, r.tipA)}${bar(r.b, 'pair-b', r.hrefB, r.tipB)}</span></div></li>`;
+    }
     const inner = html`<span class="hbar-label" title="${r.label}">${r.label}</span><span class="pair-bars">${bar(r.a, 'pair-a')}${bar(r.b, 'pair-b')}</span>`;
     return r.href
       ? html`<li><a class="hbar-row pair-row" href="${r.href}" data-tip="${r.tip}" aria-label="${r.tip}">${inner}</a></li>`
