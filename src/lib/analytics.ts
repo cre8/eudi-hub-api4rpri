@@ -1,10 +1,25 @@
+import { childrenOf, expandClaims, fieldCount, fieldLabel } from './fields.ts';
 import type { Family, IntendedUse, Register, RelyingParty } from './types.ts';
 
 export interface UseRef {
   rp: RelyingParty;
   use: IntendedUse;
   families: Set<string>;
+  /** The fields the request reaches: whole objects such as `address` are replaced by their sub-fields. */
   claims: Set<string>;
+  /** The fields exactly as registered, whole objects included. */
+  registered: Set<string>;
+  /** How many fields the request counts as; several age thresholds count once. */
+  size: number;
+}
+
+export interface ClaimStats {
+  key: string;
+  path: string;
+  uses: number;
+  rps: Set<string>;
+  /** Parties that reach the field only by asking for the whole object above it. */
+  viaWhole: Set<string>;
 }
 
 export interface FamilyStats {
@@ -41,7 +56,8 @@ export class Analytics {
     this.uses = this.rps.flatMap((rp) =>
       rp.uses.map((use) => {
         const families = new Set(use.credentials.map((c) => c.family));
-        const claims = new Set(use.credentials.flatMap((c) => c.claims.map((cl) => cl.key)));
+        const registered = new Set(use.credentials.flatMap((c) => c.claims.map((cl) => cl.key)));
+        const claims = expandClaims(registered);
         for (const f of families) {
           const s = this.families.get(f)!;
           s.uses++;
@@ -52,7 +68,7 @@ export class Analytics {
           t.formats.add(c.format);
           t.requested++;
         }
-        return { rp, use, families, claims };
+        return { rp, use, families, claims, registered, size: fieldCount(claims) };
       }),
     );
     for (const rp of this.rps) {
@@ -92,43 +108,66 @@ export class Analytics {
     return this.uses.filter((u) => u.families.has(family));
   }
 
+  /** Uses that reach the field; for a whole-object key such as `pid|address`, the uses that registered it as such. */
   usesOfClaim(key: string): UseRef[] {
-    return this.uses.filter((u) => u.claims.has(key));
+    return this.uses.filter((u) => (childrenOf(key) ? u.registered : u.claims).has(key));
   }
 
   /** Per field of a family: in how many intended uses and by how many parties it is requested. */
-  claimStats(family: string): { key: string; path: string; uses: number; rps: Set<string> }[] {
-    const stats = new Map<string, { key: string; path: string; uses: number; rps: Set<string> }>();
+  claimStats(family: string): ClaimStats[] {
+    const stats = new Map<string, ClaimStats & { direct: Set<string> }>();
     for (const u of this.usesOfFamily(family)) {
       for (const key of u.claims) {
         if (!key.startsWith(`${family}|`)) continue;
         let s = stats.get(key);
-        if (!s) stats.set(key, (s = { key, path: key.slice(family.length + 1), uses: 0, rps: new Set() }));
+        if (!s) stats.set(key, (s = { key, path: key.slice(family.length + 1), uses: 0, rps: new Set(), viaWhole: new Set(), direct: new Set() }));
         s.uses++;
         s.rps.add(u.rp.id);
+        if (u.registered.has(key)) s.direct.add(u.rp.id);
       }
     }
+    for (const s of stats.values()) for (const id of s.rps) if (!s.direct.has(id)) s.viaWhole.add(id);
     return [...stats.values()].sort((a, b) => b.rps.size - a.rps.size || b.uses - a.uses || a.path.localeCompare(b.path));
   }
 
-  /** Number of intended uses that ask for both a and b. */
-  together(a: string, b: string, kind: 'family' | 'claim'): number {
-    return this.uses.filter((u) => (kind === 'family' ? u.families : u.claims).has(a) && (kind === 'family' ? u.families : u.claims).has(b)).length;
+  /**
+   * Parties with at least one intended use that names all of the given credentials or fields.
+   * Counting parties, not uses, keeps a party that registered the same request several times from weighing more.
+   */
+  partiesWith(keys: string[], kind: 'family' | 'claim', among: UseRef[] = this.uses): Set<string> {
+    const out = new Set<string>();
+    for (const u of among) {
+      const set = kind === 'family' ? u.families : u.claims;
+      if (keys.every((k) => set.has(k))) out.add(u.rp.id);
+    }
+    return out;
   }
 
-  /** For the uses that request `key`: how often each other field of any family is requested with it. */
+  /** For the parties that request `key`: how many of them ask for each other field in the same intended use. */
   alsoRequested(key: string): { key: string; count: number; share: number }[] {
-    const base = this.usesOfClaim(key);
-    const counts = new Map<string, number>();
-    for (const u of base) for (const k of u.claims) if (k !== key) counts.set(k, (counts.get(k) ?? 0) + 1);
-    return [...counts.entries()]
-      .map(([k, count]) => ({ key: k, count, share: count / base.length }))
+    const base = new Set(this.usesOfClaim(key).map((u) => u.rp.id));
+    const parties = new Map<string, Set<string>>();
+    for (const u of this.usesOfClaim(key)) {
+      for (const k of u.claims) {
+        if (k === key || childrenOf(key)?.includes(k)) continue;
+        let set = parties.get(k);
+        if (!set) parties.set(k, (set = new Set()));
+        set.add(u.rp.id);
+      }
+    }
+    return [...parties.entries()]
+      .map(([k, set]) => ({ key: k, count: set.size, share: set.size / base.size }))
       .sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
   }
 
-  claimLabel(key: string): string {
-    const i = key.indexOf('|');
-    return key.slice(i + 1);
+  /** A plain name for the field in the current language; fields without one keep their registered path. */
+  claimLabel(key: string, lang: 'en' | 'de' = this.lang): string {
+    return fieldLabel(key, lang);
+  }
+
+  /** The field's path as registered, after the mapping of spellings. */
+  claimPath(key: string): string {
+    return key.slice(key.indexOf('|') + 1);
   }
 
   claimFamily(key: string): string {

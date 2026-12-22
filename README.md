@@ -25,6 +25,7 @@ Node 24 or later is needed: the scripts are TypeScript run by Node directly.
 | --- | --- | --- |
 | Crawl | `scripts/crawl.ts` | `data/snapshots/YYYY-MM-DD.json`, one per register sync. Certificate bodies are replaced by their SHA-256. |
 | Normalise | `src/lib/normalize.ts`, `src/lib/aliases.ts` | Credential types grouped into families, field names mapped across formats, broken field paths repaired. |
+| Count | `src/lib/fields.ts` | Plain field names in English and German; a whole entry such as `address` counts as its parts, several age thresholds count as one field. |
 | Analyse | `scripts/build-data.ts` | `public/data/register.json`: the latest register, events (register dates + differences between snapshots), data quality findings. |
 | View | `src/pages/*` | Hash-routed static pages; all statistics are computed in the browser from `register.json`. |
 
@@ -36,6 +37,10 @@ nightly crawl started, so keep the snapshots in git.
 New credential types show up as their own family until they are added to `FAMILIES` in
 `src/lib/aliases.ts`. Field names that mean the same go into `CLAIM_ALIASES`. The data quality page lists
 both mappings, so readers can check what was merged.
+
+Plain field names (`LABELS`) and the parts of whole entries (`CLAIM_PARENTS`) are in `src/lib/fields.ts`.
+A field without a plain name is shown under its registered path. Statistics about what is asked together
+count parties, not intended uses, so a party that registers the same request several times counts once.
 
 Purpose categories (`src/lib/categories.ts`) come from keywords in the German and English purpose texts.
 They sort; they do not judge.

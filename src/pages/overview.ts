@@ -2,7 +2,7 @@ import { type Analytics, rolesOf, weekOf, weeksBetween } from '../lib/analytics.
 import { CATEGORIES, OTHER_CATEGORY } from '../lib/categories.ts';
 import { columns, figure, hbar, statTiles } from '../ui/charts.ts';
 import { type Html, L, LH, date, fmt, html, pct, route, shortDate } from '../ui/dom.ts';
-import { catLabel, familyHref } from '../ui/parts.ts';
+import { catLabel, claimHref, familyHref } from '../ui/parts.ts';
 import { eventList } from './changes.ts';
 
 const API = 'https://api.eudi-hub.gov.de/transparency/v1/wallet-relying-parties';
@@ -15,21 +15,29 @@ export function overviewPage(a: Analytics): Html {
   const families = a.familiesByDemand().filter((f) => f.requestedBy.size > 0);
 
   const categoryCounts = [...CATEGORIES, OTHER_CATEGORY]
-    .map((c) => ({ id: c.id, label: catLabel(c.id), n: a.uses.filter((u) => u.use.categories.includes(c.id)).length }))
+    .map((c) => ({ id: c.id, label: catLabel(c.id), n: new Set(a.uses.filter((u) => u.use.categories.includes(c.id)).map((u) => u.rp.id)).size }))
     .filter((x) => x.n > 0)
     .sort((x, y) => y.n - x.n);
 
   const created = a.uses.map((u) => u.use.createdAt).sort();
   const weeks = created.length > 0 ? weeksBetween(created[0]!, a.register.syncedAt) : [];
+  // The week of the last crawl is still running: draw it as unfinished, and never as the busiest.
+  const weekEnds = (w: string) => new Date(Date.parse(w) + 7 * 864e5).toISOString();
   const perWeek = weeks.map((w) => {
     const value = created.filter((c) => weekOf(c) === w).length;
+    const partial = weekEnds(w) > a.register.syncedAt;
     return {
       label: shortDate(w),
       value,
-      tip: L(`Week of ${date(w)}: ${fmt(value)} intended uses registered`, `Woche ab ${date(w)}: ${fmt(value)} beabsichtigte Verwendungen registriert`),
+      partial,
+      tip: partial
+        ? L(`Week of ${date(w)}, still running: ${fmt(value)} intended uses registered so far`, `Woche ab ${date(w)}, läuft noch: bisher ${fmt(value)} beabsichtigte Verwendungen registriert`)
+        : L(`Week of ${date(w)}: ${fmt(value)} intended uses registered`, `Woche ab ${date(w)}: ${fmt(value)} beabsichtigte Verwendungen registriert`),
     };
   });
-  const busiest = perWeek.reduce((best, b, i) => (b.value > (perWeek[best]?.value ?? -1) ? i : best), 0);
+  const anyPartial = perWeek.some((b) => b.partial);
+  const topFields = families[0] ? a.claimStats(families[0].family.id).slice(0, 10) : [];
+  const busiest = perWeek.reduce((best, b, i) => (!b.partial && b.value > (perWeek[best]?.value ?? -1) ? i : best), 0);
   const weekAgo = new Date(Date.parse(a.register.syncedAt) - 7 * 864e5).toISOString();
   const lastSevenDays = created.filter((c) => c > weekAgo).length;
   const topFamily = families[0];
@@ -92,47 +100,57 @@ export function overviewPage(a: Analytics): Html {
       },
     ])}
     <div class="grid-2">
-      ${figure(
-        L('Most requested credentials', 'Am häufigsten angefragte Nachweise'),
-        L('Relying parties that ask for each kind of credential in at least one intended use', 'Vertrauende Beteiligte, die den Nachweis in mindestens einer beabsichtigten Verwendung anfragen'),
-        hbar(
-          families.map((f) => ({
-            label: a.familyLabel(f.family.id),
-            value: f.requestedBy.size,
-            href: familyHref(f.family.id),
-            tip: L(
-              `${a.familyLabel(f.family.id)}: requested by ${fmt(f.requestedBy.size)} parties in ${fmt(f.uses)} intended uses`,
-              `${a.familyLabel(f.family.id)}: angefragt von ${fmt(f.requestedBy.size)} Beteiligten in ${fmt(f.uses)} beabsichtigten Verwendungen`,
+      ${topFamily
+        ? figure(
+            L(`What is asked from the ${a.familyLabel(topFamily.family.id)}`, `Was aus dem Nachweis „${a.familyLabel(topFamily.family.id)}“ angefragt wird`),
+            L(
+              `Parties asking for each field, out of ${fmt(topFamily.requestedBy.size)} that ask for this credential. The ten most requested fields.`,
+              `Beteiligte, die das Feld anfragen, von ${fmt(topFamily.requestedBy.size)}, die diesen Nachweis anfragen. Die zehn häufigsten Felder.`,
             ),
-          })),
-        ),
-        {
-          head: [L('Credential', 'Nachweis'), L('Parties', 'Beteiligte'), L('Intended uses', 'Beabsichtigte Verwendungen'), L('Issuers', 'Aussteller')],
-          rows: families.map((f) => [a.familyLabel(f.family.id), f.requestedBy.size, f.uses, f.providedBy.size]),
-        },
-      )}
+            html`${hbar(
+              topFields.map((c) => ({
+                label: a.claimLabel(c.key),
+                value: c.rps.size,
+                href: claimHref(c.key),
+                tip: L(
+                  `${a.claimLabel(c.key)} (${c.path}): ${fmt(c.rps.size)} of ${fmt(topFamily.requestedBy.size)} parties`,
+                  `${a.claimLabel(c.key)} (${c.path}): ${fmt(c.rps.size)} von ${fmt(topFamily.requestedBy.size)} Beteiligten`,
+                ),
+              })),
+              { max: topFamily.requestedBy.size },
+            )}
+            <p class="sub after-chart">${L('Other credentials asked for:', 'Weitere angefragte Nachweise:')} ${families.slice(1).map(
+              (f, i) => html`${i ? ', ' : ''}<a href="${familyHref(f.family.id)}">${a.familyLabel(f.family.id)}</a> (${fmt(f.requestedBy.size)})`,
+            )}${families.length < 2 ? L('none', 'keine') : ''}. <a href="${route('fields')}">${L('All fields', 'Alle Felder')} →</a></p>`,
+            {
+              head: [L('Field', 'Feld'), L('Registered name', 'Registrierter Name'), L('Parties', 'Beteiligte')],
+              rows: topFields.map((c) => [a.claimLabel(c.key), html`<code>${c.path}</code>`, c.rps.size]),
+            },
+          )
+        : ''}
       ${figure(
         L('What the credentials are used for', 'Wofür die Nachweise verwendet werden'),
         L(
-          'Intended uses per purpose category. Sorted by keywords in the purpose text, one use can count in several.',
-          'Beabsichtigte Verwendungen je Zweckkategorie. Nach Stichwörtern im Zwecktext sortiert, eine Verwendung kann in mehreren zählen.',
+          'Parties with at least one intended use in the purpose category. Sorted by keywords in the purpose text, one party can count in several.',
+          'Beteiligte mit mindestens einer beabsichtigten Verwendung in der Zweckkategorie. Nach Stichwörtern im Zwecktext sortiert, ein Beteiligter kann in mehreren zählen.',
         ),
         hbar(
           categoryCounts.map((c) => ({
             label: c.label,
             value: c.n,
             href: route('search', { category: c.id }),
-            tip: L(`${c.label}: ${fmt(c.n)} of ${fmt(a.uses.length)} intended uses`, `${c.label}: ${fmt(c.n)} von ${fmt(a.uses.length)} beabsichtigten Verwendungen`),
+            tip: L(`${c.label}: ${fmt(c.n)} of ${fmt(verifiers)} parties that request credentials`, `${c.label}: ${fmt(c.n)} von ${fmt(verifiers)} Beteiligten, die Nachweise anfragen`),
           })),
         ),
-        { head: [L('Category', 'Kategorie'), L('Intended uses', 'Beabsichtigte Verwendungen')], rows: categoryCounts.map((c) => [c.label, c.n]) },
+        { head: [L('Category', 'Kategorie'), L('Parties', 'Beteiligte')], rows: categoryCounts.map((c) => [c.label, c.n]) },
       )}
     </div>
     ${figure(
       L('Intended uses registered per week', 'Registrierte beabsichtigte Verwendungen je Woche'),
-      L('By the creation date the register gives each intended use', 'Nach dem Erstellungsdatum, das das Register je Verwendung angibt'),
+      L('By the creation date the register gives each intended use.', 'Nach dem Erstellungsdatum, das das Register je Verwendung angibt.') +
+        (anyPartial ? L(' The hatched week is still running.', ' Die schraffierte Woche läuft noch.') : ''),
       columns(perWeek, { highlight: busiest }),
-      { head: [L('Week of', 'Woche ab'), L('Intended uses', 'Beabsichtigte Verwendungen')], rows: perWeek.map((b, i) => [date(weeks[i]), b.value]) },
+      { head: [L('Week of', 'Woche ab'), L('Intended uses', 'Beabsichtigte Verwendungen')], rows: perWeek.map((b, i) => [`${date(weeks[i])}${b.partial ? L(' (still running)', ' (läuft noch)') : ''}`, b.value]) },
     )}
     <section class="card">
       <h2>${L('Latest activity', 'Letzte Aktivitäten')}</h2>

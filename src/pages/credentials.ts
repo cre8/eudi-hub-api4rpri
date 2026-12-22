@@ -1,12 +1,16 @@
 import type { Analytics } from '../lib/analytics.ts';
 import { CATEGORIES, OTHER_CATEGORY } from '../lib/categories.ts';
 import { dataTable, figure, hbar, statTiles } from '../ui/charts.ts';
-import { type Html, L, fmt, html, pct, pick, route } from '../ui/dom.ts';
-import { catLabel, claimChips, claimHref, familyHref, formatLabel, notFound, pageHeader, rpLink } from '../ui/parts.ts';
+import { type Html, L, fmt, html, pct, pick, plural, route } from '../ui/dom.ts';
+import { catLabel, claimChips, claimHref, claimName, familyHref, formatLabel, notFound, pageHeader, rpLink } from '../ui/parts.ts';
 
 export function credentialsPage(a: Analytics): Html {
   const families = a.familiesByDemand();
+  const requested = families.filter((f) => f.requestedBy.size > 0);
+  const unrequested = families.filter((f) => f.requestedBy.size === 0);
+  const verifiers = a.rps.filter((r) => r.roles.verifier).length;
   const formatsOf = (id: string) => [...new Set([...a.families.get(id)!.types.values()].flatMap((t) => [...t.formats]))].map(formatLabel);
+  const issuers = (ids: Set<string>) => [...ids].map((id, i) => html`${i ? ', ' : ''}${rpLink(a.rp(id)!)}`);
   return html`
     ${pageHeader(
       L('Credentials', 'Nachweise'),
@@ -15,24 +19,49 @@ export function credentialsPage(a: Analytics): Html {
         'Jede Art von Nachweis im Register: wer sie anfragt und wer angibt, sie auszustellen. Verschiedene Typen und Schreibweisen desselben Nachweises sind zusammengefasst; die Seite Datenqualität zeigt die Zuordnung.',
       ),
     )}
-    <section class="card">${dataTable({
-      head: [
-        L('Credential', 'Nachweis'),
-        L('Requested by parties', 'Angefragt von Beteiligten'),
-        L('In intended uses', 'In beabsichtigten Verwendungen'),
-        L('Issued by parties', 'Ausgestellt von Beteiligten'),
-        L('Formats', 'Formate'),
-        L('Types', 'Typen'),
-      ],
-      rows: families.map((f) => [
-        html`<a href="${familyHref(f.family.id)}">${a.familyLabel(f.family.id)}</a>`,
-        f.requestedBy.size,
-        f.uses,
-        f.providedBy.size,
-        formatsOf(f.family.id).join(', '),
-        f.types.size,
-      ]),
-    })}</section>`;
+    <section class="card">
+      <h2>${L('Requested credentials', 'Angefragte Nachweise')} <span class="count">${requested.length}</span></h2>
+      <p class="sub">${L(
+        `Bars: parties asking for the credential, out of ${fmt(verifiers)} that request any.`,
+        `Balken: Beteiligte, die den Nachweis anfragen, von ${fmt(verifiers)}, die überhaupt Nachweise anfragen.`,
+      )}</p>
+      <div class="uses">${requested.map((f) => {
+        const id = f.family.id;
+        const top = a.claimStats(id).slice(0, 6);
+        return html`<article class="use cred-card">
+          <h3><a href="${familyHref(id)}">${a.familyLabel(id)}</a></h3>
+          ${a.familyDescription(id) ? html`<p class="muted">${a.familyDescription(id)}</p>` : ''}
+          ${hbar(
+            [{ label: L('Asked for by', 'Angefragt von'), value: f.requestedBy.size, note: L('parties', 'Beteiligten'), href: route('search', { family: id, role: 'verifier' }) }],
+            { max: verifiers },
+          )}
+          <dl class="facts">
+            <dt>${L('Intended uses', 'Beabsichtigte Verwendungen')}</dt><dd>${fmt(f.uses)}</dd>
+            <dt>${L('Issued by', 'Ausgestellt von')}</dt><dd>${f.providedBy.size ? issuers(f.providedBy) : L('no registered party', 'keinem registrierten Beteiligten')}</dd>
+            <dt>${L('Formats', 'Formate')}</dt><dd>${formatsOf(id).join(', ')} · ${plural(f.types.size, L('type', 'Typ'), L('types', 'Typen'))}</dd>
+          </dl>
+          ${top.length ? html`<p class="sub">${L('Most requested fields', 'Am häufigsten angefragte Felder')}</p>${claimChips(a, top.map((c) => c.key))}` : ''}
+        </article>`;
+      })}</div>
+    </section>
+    <section class="card">
+      <h2>${L('Declared by issuers, not requested yet', 'Von Ausstellern angegeben, noch nicht angefragt')} <span class="count">${unrequested.length}</span></h2>
+      <p class="sub">${L(
+        'Credentials a registered party declares to issue that no intended use in this register asks for.',
+        'Nachweise, die ein registrierter Beteiligter auszustellen angibt, die aber keine beabsichtigte Verwendung in diesem Register anfragt.',
+      )}</p>
+      ${unrequested.length
+        ? dataTable({
+            head: [L('Credential', 'Nachweis'), L('Issued by', 'Ausgestellt von'), L('Formats', 'Formate'), L('Types', 'Typen')],
+            rows: unrequested.map((f) => [
+              html`<a href="${familyHref(f.family.id)}">${a.familyLabel(f.family.id)}</a>`,
+              html`${issuers(f.providedBy)}`,
+              formatsOf(f.family.id).join(', '),
+              f.types.size,
+            ]),
+          })
+        : html`<p class="empty">${L('None', 'Keine')}</p>`}
+    </section>`;
 }
 
 export function credentialPage(a: Analytics, id: string): Html {
@@ -44,7 +73,7 @@ export function credentialPage(a: Analytics, id: string): Html {
   const others = a
     .familiesByDemand()
     .filter((f) => f.family.id !== id)
-    .map((f) => ({ id: f.family.id, label: a.familyLabel(f.family.id), n: a.together(id, f.family.id, 'family') }))
+    .map((f) => ({ id: f.family.id, label: a.familyLabel(f.family.id), n: a.partiesWith([id, f.family.id], 'family').size }))
     .filter((x) => x.n > 0);
   const byCategory = [...CATEGORIES, OTHER_CATEGORY]
     .map((c) => ({ id: c.id, uses: uses.filter((u) => u.use.categories.includes(c.id)) }))
@@ -77,26 +106,27 @@ export function credentialPage(a: Analytics, id: string): Html {
             L(`Relying parties asking for each field of the ${label}`, `Vertrauende Beteiligte, die das jeweilige Feld des Nachweises „${label}“ anfragen`),
             hbar(
               claims.slice(0, 25).map((c) => ({
-                label: c.path,
+                label: a.claimLabel(c.key),
+                code: c.path,
                 value: c.rps.size,
                 href: claimHref(c.key),
                 tip: L(
-                  `${c.path}: ${fmt(c.rps.size)} of ${fmt(stats.requestedBy.size)} parties, ${fmt(c.uses)} intended uses`,
-                  `${c.path}: ${fmt(c.rps.size)} von ${fmt(stats.requestedBy.size)} Beteiligten, ${fmt(c.uses)} beabsichtigte Verwendungen`,
+                  `${a.claimLabel(c.key)}: ${fmt(c.rps.size)} of ${fmt(stats.requestedBy.size)} parties, ${fmt(c.uses)} intended uses`,
+                  `${a.claimLabel(c.key)}: ${fmt(c.rps.size)} von ${fmt(stats.requestedBy.size)} Beteiligten, ${fmt(c.uses)} beabsichtigte Verwendungen`,
                 ),
               })),
               { max: stats.requestedBy.size },
             ),
             {
               head: [L('Field', 'Feld'), L('Parties', 'Beteiligte'), L('Intended uses', 'Beabsichtigte Verwendungen')],
-              rows: claims.map((c) => [c.path, c.rps.size, c.uses]),
+              rows: claims.map((c) => [claimName(a, c.key), c.rps.size, c.uses]),
             },
           )}
           ${figure(
             L('Requested in the same intended use', 'In derselben beabsichtigten Verwendung angefragt'),
             L(
-              'Other credentials named next to this one. The register cannot say whether they are needed together or are alternatives.',
-              'Andere Nachweise, die daneben genannt sind. Das Register kann nicht ausdrücken, ob sie zusammen nötig sind oder Alternativen.',
+              'Parties that name another credential next to this one. The register cannot say whether they are needed together or are alternatives.',
+              'Beteiligte, die daneben einen anderen Nachweis nennen. Das Register kann nicht ausdrücken, ob sie zusammen nötig sind oder Alternativen.',
             ),
             hbar(
               others.map((x) => ({
@@ -104,13 +134,13 @@ export function credentialPage(a: Analytics, id: string): Html {
                 value: x.n,
                 href: familyHref(x.id),
                 tip: L(
-                  `${x.label}: in ${fmt(x.n)} of ${fmt(uses.length)} intended uses (${pct(x.n / uses.length)})`,
-                  `${x.label}: in ${fmt(x.n)} von ${fmt(uses.length)} beabsichtigten Verwendungen (${pct(x.n / uses.length)})`,
+                  `${x.label}: named next to it by ${fmt(x.n)} of ${fmt(stats.requestedBy.size)} parties (${pct(x.n / stats.requestedBy.size)})`,
+                  `${x.label}: daneben genannt von ${fmt(x.n)} von ${fmt(stats.requestedBy.size)} Beteiligten (${pct(x.n / stats.requestedBy.size)})`,
                 ),
               })),
-              { max: uses.length },
+              { max: stats.requestedBy.size },
             ),
-            { head: [L('Credential', 'Nachweis'), L('Intended uses', 'Beabsichtigte Verwendungen')], rows: others.map((x) => [x.label, x.n]) },
+            { head: [L('Credential', 'Nachweis'), L('Parties', 'Beteiligte')], rows: others.map((x) => [x.label, x.n]) },
           )}
         </div>
         <section class="card">

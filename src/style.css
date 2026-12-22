@@ -735,6 +735,63 @@ a.hbar-row:hover .hbar-label {
   text-decoration: underline;
 }
 
+.hbar-code,
+code.path {
+  font-size: 0.74rem;
+  color: var(--text-3);
+  background: none;
+  padding: 0;
+  margin-left: 0.35rem;
+}
+
+.after-chart {
+  margin: 0.9rem 0 0;
+}
+
+/* Paired bars: two values per row on one scale. */
+.pair-row {
+  display: grid;
+  grid-template-columns: minmax(8rem, 16rem) minmax(0, 1fr);
+  gap: 0.25rem 1.25rem;
+  align-items: center;
+}
+
+.pair-bars {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.pair-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 2.5rem;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.pair-line .hbar-value {
+  text-align: right;
+}
+
+.hbar-bar.pair-a {
+  background: var(--tone-issue);
+}
+
+.hbar-bar.pair-b {
+  background: var(--accent);
+}
+
+.hbar-bar.zero {
+  display: none;
+}
+
+.narrow-chart {
+  max-width: 34rem;
+}
+
+.pair-legend {
+  margin-bottom: 0.6rem;
+}
+
 .hbar-value {
   font-family: var(--mono);
   font-size: 0.85rem;
@@ -796,6 +853,19 @@ a.hbar-row:hover .hbar-label {
 
 .columns .col.hi {
   fill: var(--tone-new);
+}
+
+.columns .col.partial {
+  fill: url(#col-hatch);
+}
+
+.columns .hatch-bg {
+  fill: var(--surface);
+}
+
+.columns .hatch {
+  stroke: var(--axis);
+  stroke-width: 3;
 }
 
 .columns .hi-label {
@@ -1140,6 +1210,36 @@ td.num {
   font-variant-numeric: tabular-nums;
 }
 
+/* Later events of a day: the date is printed once, on the first. */
+.events li.same-day time {
+  visibility: hidden;
+}
+
+.month-summary {
+  margin: 0;
+}
+
+.cred-card h3 {
+  margin: 0 0 0.25rem;
+  font-size: 1.05rem;
+}
+
+.cred-card .hbar {
+  margin: 0.6rem 0;
+}
+
+.chip-gap {
+  margin-left: 0.5rem;
+}
+
+.same-request {
+  margin: 0.35rem 0 0.9rem;
+}
+
+.cred-card .sub {
+  margin: 0.75rem 0 0.35rem;
+}
+
 .event-dot {
   width: 8px;
   height: 8px;
@@ -1235,8 +1335,8 @@ details > summary {
   margin-bottom: 1.25rem;
 }
 
-/* Tablets: the navigation gets its own row. */
-@media (max-width: 1100px) {
+/* Tablets and small laptops: the navigation gets its own row. In German the one-row head needs about 1270px. */
+@media (max-width: 1320px) {
   .site-head {
     flex-wrap: wrap;
     padding-top: 0.6rem;
@@ -1380,6 +1480,23 @@ details > summary {
   .events time {
     grid-column: 2;
     grid-row: 1;
+  }
+
+  .events li.same-day time {
+    display: none;
+  }
+
+  /* Dense count axes: every second label, the chart is too narrow for all. */
+  .columns .tick.alt {
+    display: none;
+  }
+
+  .pair-row {
+    grid-template-columns: 1fr;
+  }
+
+  .hbar-code {
+    display: none;
   }
 
   .event-dot {

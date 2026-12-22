@@ -1,7 +1,21 @@
 import { type Analytics, rolesOf } from '../lib/analytics.ts';
-import { dataTable, figure, hbar, statTiles } from '../ui/charts.ts';
-import { type Html, L, date, fmt, html, route } from '../ui/dom.ts';
+import { columns, dataTable, figure, hbar, pairedBars, statTiles } from '../ui/charts.ts';
+import { type Html, L, LH, date, fmt, html, locale, pct, plural, route } from '../ui/dom.ts';
 import { certKindLabel, familyHref, pageHeader, roleLabel, rpLink } from '../ui/parts.ts';
+
+const monthLabel = (ym: string, long = false) =>
+  new Date(`${ym}-01T00:00:00Z`).toLocaleDateString(locale(), { month: long ? 'long' : 'short', year: long ? 'numeric' : '2-digit', timeZone: 'UTC' });
+
+/** Every month from `from` to `to`, both as YYYY-MM. */
+function monthsBetween(from: string, to: string): string[] {
+  const out: string[] = [];
+  let [y, m] = from.split('-').map(Number) as [number, number];
+  while (`${y}-${String(m).padStart(2, '0')}` <= to) {
+    out.push(`${y}-${String(m).padStart(2, '0')}`);
+    if (++m > 12) (m = 1), y++;
+  }
+  return out;
+}
 
 export function ecosystemPage(a: Analytics): Html {
   const families = a.familiesByDemand();
@@ -19,16 +33,42 @@ export function ecosystemPage(a: Analytics): Html {
     pub: a.rps.filter((rp) => rp.isPublic && rolesOf(rp) === r).length,
     priv: a.rps.filter((rp) => !rp.isPublic && rolesOf(rp) === r).length,
   }));
-
-  const entitlementRows = a.rps
-    .filter((rp) => rp.entitlements.some((e) => /EAA_Provider|PID_Provider/.test(e)) !== rp.roles.issuer)
-    .map((rp) => [rpLink(rp), rp.entitlements.join(', ') || '–', rp.provides.length]);
+  const mismatched = a.rps.filter((rp) => rp.entitlements.some((e) => /EAA_Provider|PID_Provider/.test(e)) !== rp.roles.issuer).length;
 
   const certs = a.rps.flatMap((rp) => rp.certificates.map((c) => ({ rp, c })));
+  const valid = certs.filter(({ c }) => c.status === 'valid');
+  const revoked = certs.filter(({ c }) => c.revokedAt);
   const soon = new Date(new Date(a.register.syncedAt).getTime() + 90 * 864e5).toISOString();
-  const expiring = certs.filter(({ c }) => c.status === 'valid' && c.validUntil <= soon).sort((x, y) => x.c.validUntil.localeCompare(y.c.validUntil));
+  const expiring = valid.filter(({ c }) => c.validUntil <= soon).sort((x, y) => x.c.validUntil.localeCompare(y.c.validUntil));
   const reasons = new Map<string, number>();
-  for (const { c } of certs) if (c.revokedAt) reasons.set(c.reason ?? '–', (reasons.get(c.reason ?? '–') ?? 0) + 1);
+  for (const { c } of revoked) reasons.set(c.reason ?? '–', (reasons.get(c.reason ?? '–') ?? 0) + 1);
+  const unspecified = revoked.filter(({ c }) => !c.reason || c.reason === 'unspecified').length;
+
+  // When the valid certificates run out, month by month.
+  const lastExpiry = valid.map(({ c }) => c.validUntil.slice(0, 7)).sort().at(-1);
+  const months = lastExpiry ? monthsBetween(a.register.syncedAt.slice(0, 7), lastExpiry) : [];
+  const expiry = months.map((ym) => {
+    const value = valid.filter(({ c }) => c.validUntil.slice(0, 7) === ym).length;
+    return {
+      label: monthLabel(ym),
+      value,
+      tip: L(`${monthLabel(ym, true)}: ${plural(value, 'valid certificate expires', 'valid certificates expire')}`, `${monthLabel(ym, true)}: ${plural(value, 'gültiges Zertifikat läuft ab', 'gültige Zertifikate laufen ab')}`),
+    };
+  });
+  const firstExpiry = valid.map(({ c }) => c.validUntil).sort()[0];
+
+  const certTile = (kind: string) => {
+    const list = certs.filter(({ c }) => c.kind === kind);
+    const gone = list.filter(({ c }) => c.revokedAt).length;
+    return {
+      label: L(`${certKindLabel(kind)}s, valid`, `${certKindLabel(kind)}e, gültig`),
+      value: list.filter(({ c }) => c.status === 'valid').length,
+      note: L(
+        `${fmt(gone)} of ${fmt(list.length)} issued were revoked (${pct(gone / Math.max(1, list.length))})`,
+        `${fmt(gone)} von ${fmt(list.length)} ausgestellten wurden widerrufen (${pct(gone / Math.max(1, list.length))})`,
+      ),
+    };
+  };
 
   return html`
     ${pageHeader(
@@ -37,6 +77,30 @@ export function ecosystemPage(a: Analytics): Html {
         'Supply and demand between issuers and relying parties, who supervises whom, and the certificates behind the registrations.',
         'Angebot und Nachfrage zwischen Ausstellern und vertrauenden Beteiligten, wer wen beaufsichtigt und die Zertifikate hinter den Registrierungen.',
       ),
+    )}
+    ${figure(
+      L('Supply and demand per credential', 'Angebot und Nachfrage je Nachweis'),
+      L(
+        'Registered parties that declare to issue each credential, and parties that ask for it. Both on the same scale.',
+        'Registrierte Beteiligte, die den Nachweis auszustellen angeben, und Beteiligte, die ihn anfragen. Beide im selben Maßstab.',
+      ),
+      pairedBars(
+        families.map((f) => ({
+          label: a.familyLabel(f.family.id),
+          href: familyHref(f.family.id),
+          a: f.providedBy.size,
+          b: f.requestedBy.size,
+          tip: L(
+            `${a.familyLabel(f.family.id)}: issued by ${fmt(f.providedBy.size)}, asked for by ${fmt(f.requestedBy.size)} parties in ${fmt(f.uses)} intended uses`,
+            `${a.familyLabel(f.family.id)}: ausgestellt von ${fmt(f.providedBy.size)}, angefragt von ${fmt(f.requestedBy.size)} Beteiligten in ${fmt(f.uses)} beabsichtigten Verwendungen`,
+          ),
+        })),
+        { a: L('Issued by', 'Ausgestellt von'), b: L('Asked for by', 'Angefragt von') },
+      ),
+      {
+        head: [L('Credential', 'Nachweis'), L('Issued by', 'Ausgestellt von'), L('Requested by', 'Angefragt von'), L('Intended uses', 'Beabsichtigte Verwendungen')],
+        rows: families.map((f) => [html`<a href="${familyHref(f.family.id)}">${a.familyLabel(f.family.id)}</a>`, f.providedBy.size, f.requestedBy.size, f.uses]),
+      },
     )}
     <div class="grid-2">
       <section class="card">
@@ -62,13 +126,6 @@ export function ecosystemPage(a: Analytics): Html {
           : html`<p class="empty">${L('None', 'Keine')}</p>`}
       </section>
     </div>
-    <section class="card">
-      <h2>${L('Supply and demand per credential', 'Angebot und Nachfrage je Nachweis')}</h2>
-      ${dataTable({
-        head: [L('Credential', 'Nachweis'), L('Issued by', 'Ausgestellt von'), L('Requested by', 'Angefragt von'), L('Intended uses', 'Beabsichtigte Verwendungen')],
-        rows: families.map((f) => [html`<a href="${familyHref(f.family.id)}">${a.familyLabel(f.family.id)}</a>`, f.providedBy.size, f.requestedBy.size, f.uses]),
-      })}
-    </section>
     <div class="grid-2">
       ${figure(
         L('Parties per data protection authority', 'Beteiligte je Datenschutzaufsicht'),
@@ -86,43 +143,37 @@ export function ecosystemPage(a: Analytics): Html {
           rows: roleRows.map(({ r, pub, priv }) => [html`<a href="${route('search', { role: r })}">${roleLabel(r)}</a>`, pub, priv, pub + priv]),
         })}
         <h3>${L('Entitlement and declaration differ', 'Berechtigung und Angabe weichen ab')}</h3>
-        <p class="sub">${L(
-          'Parties entitled to issue attestations that declare none, or the other way round. Not wrong in itself: an entitlement can be meant for later.',
-          'Beteiligte, die zur Ausstellung berechtigt sind, aber keinen Nachweis angeben, oder umgekehrt. Nicht an sich falsch: Eine Berechtigung kann für später gedacht sein.',
+        <p>${LH(
+          html`<strong>${plural(mismatched, 'party is', 'parties are')}</strong> entitled to issue attestations but declare none, or the other way round. Not wrong in itself: an entitlement can be meant for later. The <a href="${route('quality')}">data quality page</a> names them.`,
+          html`<strong>${plural(mismatched, 'Beteiligter ist', 'Beteiligte sind')}</strong> zur Ausstellung berechtigt, ohne einen Nachweis anzugeben, oder umgekehrt. Nicht an sich falsch: Eine Berechtigung kann für später gedacht sein. Die Seite <a href="${route('quality')}">Datenqualität</a> nennt sie.`,
         )}</p>
-        ${entitlementRows.length
-          ? dataTable({ head: [L('Party', 'Beteiligter'), L('Entitlements', 'Berechtigungen'), L('Provided attestations', 'Ausgestellte Nachweise')], rows: entitlementRows })
-          : html`<p class="empty">${L('None', 'Keine')}</p>`}
       </section>
     </div>
     <section class="card">
       <h2>${L('Certificates', 'Zertifikate')}</h2>
-      ${statTiles(
-        ['registration_certificate', 'access_certificate'].map((k) => {
-          const list = certs.filter(({ c }) => c.kind === k);
-          const valid = list.filter(({ c }) => c.status === 'valid').length;
-          const revoked = list.filter(({ c }) => c.revokedAt).length;
-          return {
-            label: certKindLabel(k),
-            value: valid,
-            note: L(`valid, ${fmt(revoked)} revoked`, `gültig, ${fmt(revoked)} widerrufen`),
-          };
-        }),
-      )}
-      <div class="grid-2">
-        <div>
-          <h3>${L('Revocation reasons', 'Widerrufsgründe')}</h3>
-          ${hbar([...reasons.entries()].sort((x, y) => y[1] - x[1]).map(([r, n]) => ({ label: r, value: n })))}
-        </div>
-        <div>
-          <h3>${L('Valid certificates expiring within 90 days', 'Gültige Zertifikate, die in 90 Tagen ablaufen')}</h3>
-          ${expiring.length
-            ? dataTable({
-                head: [L('Party', 'Beteiligter'), L('Kind', 'Art'), L('Valid until', 'Gültig bis')],
-                rows: expiring.map(({ rp, c }) => [rpLink(rp), certKindLabel(c.kind), date(c.validUntil)]),
-              })
-            : html`<p class="empty">${L(`None before ${date(soon)}.`, `Keine vor dem ${date(soon)}.`)}</p>`}
-        </div>
-      </div>
+      ${statTiles([
+        certTile('registration_certificate'),
+        certTile('access_certificate'),
+        {
+          label: L('Revoked without a stated reason', 'Ohne genannten Grund widerrufen'),
+          value: unspecified,
+          note: L(`of ${plural(revoked.length, 'revocation', 'revocations')} (${pct(unspecified / Math.max(1, revoked.length))})`, `von ${plural(revoked.length, 'Widerruf', 'Widerrufen')} (${pct(unspecified / Math.max(1, revoked.length))})`),
+        },
+      ])}
+      <h3>${L('When the valid certificates expire', 'Wann die gültigen Zertifikate ablaufen')}</h3>
+      <p class="sub">${L(
+        `Valid certificates by month of expiry. The first runs out on ${date(firstExpiry)}.`,
+        `Gültige Zertifikate nach Ablaufmonat. Das erste läuft am ${date(firstExpiry)} ab.`,
+      )}</p>
+      ${columns(expiry, { height: 180 })}
+      <h3>${L('Revocation reasons', 'Widerrufsgründe')}</h3>
+      <p class="sub">${L('As stated in the register, both kinds of certificate', 'Wie im Register angegeben, beide Zertifikatsarten')}</p>
+      <div class="narrow-chart">${hbar([...reasons.entries()].sort((x, y) => y[1] - x[1]).map(([r, n]) => ({ label: r, value: n })))}</div>
+      ${expiring.length
+        ? html`<h3>${L('Expiring within 90 days', 'Laufen in 90 Tagen ab')}</h3>${dataTable({
+            head: [L('Party', 'Beteiligter'), L('Kind', 'Art'), L('Valid until', 'Gültig bis')],
+            rows: expiring.map(({ rp, c }) => [rpLink(rp), certKindLabel(c.kind), date(c.validUntil)]),
+          })}`
+        : ''}
     </section>`;
 }
