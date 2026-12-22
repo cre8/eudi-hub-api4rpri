@@ -38,6 +38,11 @@ const validate = (schemaName, value, where) => {
 const disc = await json('/.well-known/registrar-api');
 validate('DiscoveryDocument', disc, 'discovery');
 ok(disc.registry_uri === disc.api_base_url, 'API-5.1.3-03');
+// An unofficial mirror says so, and does not use the registrar's identifier.
+if (disc.x_mirror) {
+  ok(disc.x_mirror.unofficial === true && !!disc.x_mirror.notice && !!disc.x_mirror.source_api, 'x_mirror names the mirror and its source');
+  ok(disc.registrar_id !== 'DE-EUDI-HUB', 'a mirror does not use the registrar identifier of the hub');
+}
 
 // ---- complete list via cursors, with JSON
 let all = [];
@@ -80,6 +85,7 @@ const verifyJws = (jws, typ) => {
   ok(r.headers.get('content-type')?.startsWith('application/jwt'), 'API-5.1.4-02 default application/jwt');
   const { header, payload } = verifyJws(await r.text(), 'register-statement+jwt');
   ok(payload.iss === disc.registry_uri && payload.iat === header.iat && payload.statement_type === 'wrp_page', 'statement claims');
+  ok(!disc.x_mirror || payload.x_mirror?.unofficial === true, 'statements of a mirror carry x_mirror');
   ok(payload.request.path === '/wrp' && payload.request.query === 'limit=2&status=active', `request claim sorted: ${payload.request.query}`);
 }
 ok((await get('/wrp', 'text/html')).status === 406, '406');

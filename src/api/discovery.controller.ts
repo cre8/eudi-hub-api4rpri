@@ -15,10 +15,48 @@ const PKG_VERSION = '0.1.0';
  * servers set to this API base URL and patched where the draft text (which
  * prevails, OVR-B.1-01) differs from the yaml.
  */
-function instanceDocument(baseUrl: string): Record<string, any> {
+export const MIRROR_NOTICE =
+  'Unofficial mirror. This service is not run by the registrar or on its behalf. It republishes the public data of the ' +
+  'source register. Signed statements, registration records and the event log are made and signed by the mirror: they ' +
+  'show what the mirror read from the source and when, not what the registrar decided or when. Publication times are ' +
+  'the times of observation by the mirror. The certificates are republished unchanged and can be verified on their own.';
+
+/** What the mirror says about itself in the discovery document (extension member x_mirror). */
+export function mirrorInfo(cfg: AppConfig, sync?: { hubSyncedAt?: string | null; lastSuccessAt?: string }): Record<string, unknown> {
+  return {
+    unofficial: true,
+    notice: MIRROR_NOTICE,
+    ...(cfg.mirrorOperator ? { operator: cfg.mirrorOperator } : {}),
+    source_api: cfg.hubBaseUrl,
+    ...(cfg.humanReadableRegistryUrl ? { source_registry_url: cfg.humanReadableRegistryUrl } : {}),
+    ...(sync?.hubSyncedAt ? { source_snapshot_at: sync.hubSyncedAt } : {}),
+    ...(sync?.lastSuccessAt ? { last_synced_at: sync.lastSuccessAt } : {}),
+  };
+}
+
+function instanceDocument(cfg: AppConfig): Record<string, any> {
+  const baseUrl = cfg.publicBaseUrl;
   const file = path.join(__dirname, '..', '..', 'assets', 'api4rpri.yaml');
   const doc = YAML.parse(fs.readFileSync(file, 'utf8'));
-  doc.servers = [{ url: baseUrl, description: 'API4RPRI mirror of the EUDI Hub register' }];
+  doc.servers = [{ url: baseUrl, description: cfg.mirror ? 'Unofficial API4RPRI mirror of the EUDI Hub register' : 'API4RPRI of the EUDI Hub register' }];
+  if (cfg.mirror) {
+    doc.info.title = `${doc.info.title} (unofficial mirror)`;
+    doc.info.description = `**${MIRROR_NOTICE}**\n\n${doc.info.description ?? ''}`;
+    doc.components.schemas.DiscoveryDocument.properties.x_mirror = {
+      type: 'object',
+      description: 'Not part of EN 319 486. Present when the service is an unofficial mirror of the register.',
+      required: ['unofficial', 'notice', 'source_api'],
+      properties: {
+        unofficial: { type: 'boolean', const: true },
+        notice: { type: 'string' },
+        operator: { type: 'string', description: 'The party that runs the mirror.' },
+        source_api: { type: 'string', format: 'uri', description: 'The API the mirror reads.' },
+        source_registry_url: { type: 'string', format: 'uri', description: 'Website of the register that is mirrored.' },
+        source_snapshot_at: { type: 'string', format: 'date-time', description: 'Time of the source snapshot last applied.' },
+        last_synced_at: { type: 'string', format: 'date-time', description: 'Time the mirror last read the source successfully.' },
+      },
+    };
+  }
   doc.info['x-implementation'] = {
     name: 'eudi-hub-api4rpri',
     version: PKG_VERSION,
@@ -80,19 +118,20 @@ export class DiscoveryController {
       supported_credential_formats: ['dc+sd-jwt', 'mso_mdoc'],
     };
     if (this.cfg.humanReadableRegistryUrl) body.human_readable_registry_url = this.cfg.humanReadableRegistryUrl;
+    if (this.cfg.mirror) body.x_mirror = mirrorInfo(this.cfg, this.sync.status());
     res.setHeader('Cache-Control', 'public, max-age=60');
     res.status(200).type('application/json').send(JSON.stringify(body));
   }
 
   @Get('openapi.yaml')
   openapiYaml(@Res() res: Response): void {
-    this.doc ??= instanceDocument(this.cfg.publicBaseUrl);
+    this.doc ??= instanceDocument(this.cfg);
     res.type('application/yaml').send(YAML.stringify(this.doc));
   }
 
   @Get('openapi.json')
   openapiJson(@Res() res: Response): void {
-    this.doc ??= instanceDocument(this.cfg.publicBaseUrl);
+    this.doc ??= instanceDocument(this.cfg);
     res.type('application/json').send(JSON.stringify(this.doc));
   }
 
@@ -100,9 +139,13 @@ export class DiscoveryController {
   @Get('docs')
   docs(@Res() res: Response): void {
     res.type('text/html').send(`<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>API4RPRI – EUDI Hub mirror</title>
+<html lang="en"><head><meta charset="utf-8"><title>API4RPRI – EUDI Hub${this.cfg.mirror ? ' (unofficial mirror)' : ''}</title>
 <meta name="viewport" content="width=device-width, initial-scale=1"></head>
-<body><redoc spec-url="openapi.json"></redoc>
+<body>${
+      this.cfg.mirror
+        ? `<p role="note" style="margin:0;padding:12px 16px;background:#fff3cd;border-bottom:1px solid #e0c36a;font:14px/1.4 system-ui,sans-serif">${MIRROR_NOTICE}</p>`
+        : ''
+    }<redoc spec-url="openapi.json"></redoc>
 <script src="https://cdn.redoc.ly/redoc/latest/bundles/redoc.standalone.js"></script></body></html>`);
   }
 
@@ -121,7 +164,7 @@ export class DiscoveryController {
   @Get('status')
   status(@Res() res: Response): void {
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ log_head_sequence: String(this.log.head), sync: this.sync.status() });
+    res.json({ log_head_sequence: String(this.log.head), mirror: this.cfg.mirror, sync: this.sync.status() });
   }
 
   @Get()

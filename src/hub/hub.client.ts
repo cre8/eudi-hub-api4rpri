@@ -70,11 +70,12 @@ export class HubClient {
    * Reads the complete list. Returns null if the first page is unchanged
    * (ETag), so that an unchanged register costs one conditional request.
    */
-  async fetchAll(previousEtag?: string): Promise<HubSnapshot | null> {
+  async fetchAll(previousEtag?: string, restarts = 0): Promise<HubSnapshot | null> {
     const wrps: HubWrp[] = [];
     let offset = 0;
     let syncedAt: string | null = null;
     let etag: string | undefined;
+    let total = 0;
     for (;;) {
       const url = `${this.cfg.hubBaseUrl}/v1/wallet-relying-parties?limit=${PAGE_SIZE}&offset=${offset}`;
       const headers: Record<string, string> = { Accept: 'application/json' };
@@ -87,18 +88,25 @@ export class HubClient {
         data: HubWrp[];
         pagination: { offset: number; limit: number; total: number };
       };
+      if (!Array.isArray(body?.data) || !Number.isInteger(body?.pagination?.total)) {
+        throw new Error(`Hub answer for ${url} is not a list page`);
+      }
       if (offset === 0) {
-        syncedAt = body.snapshot.syncedAt;
+        syncedAt = body.snapshot?.syncedAt ?? null;
         etag = res.headers.get('etag') ?? undefined;
-      } else if (body.snapshot.syncedAt !== syncedAt) {
+        total = body.pagination.total;
+      } else if ((body.snapshot?.syncedAt ?? null) !== syncedAt || body.pagination.total !== total) {
         // The hub published a new snapshot while we were paging: start again.
+        if (restarts >= 3) throw new Error('Hub snapshot kept changing during paging');
         this.log.warn('Hub snapshot changed during paging; restarting');
-        return this.fetchAll();
+        return this.fetchAll(undefined, restarts + 1);
       }
       wrps.push(...body.data);
       offset += body.data.length;
-      if (body.data.length === 0 || offset >= body.pagination.total) break;
+      if (body.data.length === 0 || offset >= total) break;
     }
+    // A cut-off list would look like WRPs leaving the register: take complete snapshots only.
+    if (wrps.length !== total) throw new Error(`Hub snapshot incomplete: ${wrps.length} of ${total} WRPs received`);
     return { syncedAt, etag, wrps };
   }
 

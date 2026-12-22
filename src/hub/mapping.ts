@@ -65,11 +65,15 @@ function mapIdentifier(i: { typeUri: string; value: string }, country: string): 
   return { semanticIdentifier: i.value, identifier: i.value, type: i.typeUri, country };
 }
 
-function mapStatus(s: string): RegistrationStatus {
-  const v = s.toLowerCase();
+const CANCELLED_STATUSES = new Set(['cancelled', 'canceled', 'revoked', 'withdrawn', 'terminated', 'deregistered']);
+
+/** registration_status for a hub status; undefined for a status this mapping does not know. */
+export function mapStatus(s: unknown): RegistrationStatus | undefined {
+  const v = typeof s === 'string' ? s.trim().toLowerCase() : '';
   if (v === 'active') return 'active';
   if (v.startsWith('suspend')) return 'suspended';
-  return 'cancelled';
+  if (CANCELLED_STATUSES.has(v)) return 'cancelled';
+  return undefined;
 }
 
 function serviceStatus(s: RegistrationStatus): WalletRelyingPartyService['status'] {
@@ -105,8 +109,8 @@ export function recordContent(
   serviceIdentifier: string,
   previous: RecordContent | undefined,
   today: string,
+  status: RegistrationStatus,
 ): RecordContent {
-  const status = mapStatus(w.status);
   const prevService = previous?.services?.[0];
   const created = [...w.intendedUses.map((u) => u.createdAt), ...w.providedAttestations.map((p) => p.createdAt)].sort()[0];
   const service: WalletRelyingPartyService = {

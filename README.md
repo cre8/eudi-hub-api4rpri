@@ -1,6 +1,6 @@
 # eudi-hub-api4rpri
 
-NestJS middleware that reads the [EUDI Hub Transparency API](https://eudi-hub.gov.de/api/docs)
+Unofficial mirror: NestJS middleware that reads the [EUDI Hub Transparency API](https://eudi-hub.gov.de/api/docs)
 (interim, non-standard, v1.0.0) and serves the same register as an **API4RPRI**
 following ETSI EN 319 486 draft V0.0.3 (ESI(26)000880, 2026-11-23) and its
 OpenAPI document `api4rpri.yaml` 0.0.6 (`assets/api4rpri.yaml`).
@@ -9,7 +9,8 @@ OpenAPI document `api4rpri.yaml` 0.0.6 (`assets/api4rpri.yaml`).
 npm install
 npm run build
 PORT=3486 PUBLIC_BASE_URL=http://localhost:3486 npm start
-BASE=http://localhost:3486 node test/e2e.mjs   # 113 checks against a running instance
+BASE=http://localhost:3486 node test/e2e.mjs   # 116 checks against a running instance
+node test/sync.mjs                             # sync guards against a fake hub
 ```
 
 ## Deployment (rootless Podman + Quadlet, behind Traefik)
@@ -62,7 +63,7 @@ Update to the latest image: `podman auto-update` (or enable `systemctl --user en
 
    `core/core-traefik.container` has `Volume=/home/mimo/traefik-dyn:/etc/traefik/dyn:ro` and `--providers.file.directory=/etc/traefik/dyn --providers.file.watch=true` in `Exec=`. The router deliberately sets no `tls.options` of its own: when routers on one Traefik use different TLS options, Traefik answers `421 Misdirected Request` to browsers that reuse one HTTP/2 connection for several of its sites.
 
-Tested in a rootless Podman VM with this layout, Traefik v2.11 and these units: the container becomes healthy, all 113 e2e checks pass through Traefik, and a restart keeps `log_id` and the events.
+Tested in a rootless Podman VM with this layout, Traefik v2.11 and these units: the container becomes healthy, all e2e checks pass through Traefik, and a restart keeps `log_id` and the events.
 
 ### Crash safety
 
@@ -76,7 +77,11 @@ The event log is written so that a crash, a kill or a full disk never leaves it 
 | `HUB_BASE_URL` | `https://api.eudi-hub.gov.de/transparency` | Source |
 | `SYNC_INTERVAL_MS` | `3600000` | Polling interval (the hub updates once a day; ETag makes unchanged polls cheap) |
 | `DATA_DIR` | `./data` | Event log (`events.jsonl`), log identity, sync state, keys |
-| `REGISTRAR_ID`, `REGISTER_COUNTRY` | `DE-EUDI-HUB`, `DE` | Discovery document |
+| `REGISTRAR_ID`, `REGISTER_COUNTRY` | `DE-EUDI-HUB-MIRROR`, `DE` | Discovery document. As a mirror, do not use the hub's own identifier |
+| `MIRROR_OPERATOR` | – | Who runs the mirror, shown in `x_mirror.operator` |
+| `OPERATED_FOR_REGISTRAR` | `false` | `true` only when the service is run by the registrar or on its behalf: removes the mirror notice (see Mirror notice) and makes `DE-EUDI-HUB` the default `REGISTRAR_ID` |
+| `CANCEL_AFTER_SNAPSHOTS` | `3` | A WRP is recorded as cancelled after it was absent from this many hub snapshots in a row |
+| `MAX_MISSING_PERCENT` | `10` | A hub snapshot is refused when more than this share of the registered WRPs (but at least one) is absent from it |
 | `DEFAULT_SERVICE_IDENTIFIER` | `default` | `serviceIdentifier` of the one service built per WRP |
 | `SIGNING_KEY_PATH`, `SIGNING_CHAIN_PATH`, `TRUST_ANCHOR_PATH` | – | PEM files of a real signing key; otherwise a local trust anchor and signing certificate are generated in `DATA_DIR/keys` |
 
@@ -91,11 +96,33 @@ statements and Merkle proofs. None of these exist in the hub.
 | Hub change | Event(s) appended |
 |---|---|
 | WRP appears, or its registered data or status changes | `registration_recorded` with a registration record (A.2.15) signed by the middleware |
-| WRP no longer listed | `registration_recorded` with `registration_status: cancelled` |
+| WRP not listed in `CANCEL_AFTER_SNAPSHOTS` (3) hub snapshots in a row | `registration_recorded` with `registration_status: cancelled` |
 | New certificate | `certificate_issued` (access certificate PEM → `application/pkix-cert` DER; registration certificate → `application/jwt`) |
 | Certificate status `revoked` | `certificate_revoked` with the hub's `revokedAt` as `effective_at` |
 
 Records come before issuances, and issuances before revocations (PRO-5.6.2-02/03).
+
+### Sync guards
+
+An event can never be removed from the log, so a bad answer of the hub must not become one. A snapshot is applied as a whole or not at all:
+
+- **Incomplete answers are refused.** The list must have as many WRPs as its own `pagination.total`, and every page must be of the same snapshot.
+- **Mass disappearance is refused.** When more than `MAX_MISSING_PERCENT` of the WRPs with a registration that is not cancelled are absent (an empty list, for example), the sync fails and no event is written. `/status` shows the reason in `sync.lastError`, and the next poll tries again. If that many WRPs really left the register, raise `MAX_MISSING_PERCENT` until the snapshot is applied.
+- **Cancellation waits.** A WRP that the hub no longer lists is recorded as cancelled only after `CANCEL_AFTER_SNAPSHOTS` different hub snapshots in a row (with a daily hub update: on the third day). Until then `/status` lists it under `sync.missing`. If it comes back, nothing is recorded.
+- **Unknown statuses are not cancellations.** `active`, `suspend…` and `cancelled`/`canceled`/`revoked`/`withdrawn`/`terminated`/`deregistered` are mapped. With any other hub status a registered WRP keeps its recorded status, and a new WRP is not recorded until its status is known. Both are logged as warnings.
+
+`node test/sync.mjs` (also run in CI) checks these cases against a fake hub.
+
+## Mirror notice
+
+Unless `OPERATED_FOR_REGISTRAR=true`, the service says that it is not the registrar:
+
+- the discovery document has the extension member `x_mirror` (`unofficial`, `notice`, `operator`, `source_api`, `source_registry_url`, `source_snapshot_at`, `last_synced_at`), described in the instance OpenAPI document;
+- `registrar_id` defaults to `DE-EUDI-HUB-MIRROR`;
+- signed statements carry the claim `x_mirror` (`unofficial`, `source_api`);
+- the title and description of `/openapi.yaml` and a banner on `/docs` carry the notice.
+
+Registration records are unchanged (their content is what the change detection compares). The host name is not covered: `registrar.eudi-wallet.dev` still reads like a registrar.
 
 ## Mapping of hub data
 

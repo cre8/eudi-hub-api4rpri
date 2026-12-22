@@ -24,6 +24,18 @@ export interface AppConfig {
   defaultServiceIdentifier: string;
   /** URL of the national website (human_readable_registry_url). */
   humanReadableRegistryUrl?: string;
+  /**
+   * The service is an unofficial mirror: it is not run by the registrar or on
+   * its behalf. Shown in the discovery document, the documentation and the
+   * signed statements. Off only with OPERATED_FOR_REGISTRAR=true.
+   */
+  mirror: boolean;
+  /** Name of the party that runs the mirror (shown in the discovery document). */
+  mirrorOperator?: string;
+  /** A WRP is recorded as cancelled after it was absent from this many hub snapshots in a row. */
+  cancelAfterSnapshots: number;
+  /** A snapshot is refused when more than this share (percent, but at least one WRP) of the registered WRPs is absent from it. */
+  maxMissingPercent: number;
   /** Optional externally issued signing material (PEM files). */
   signingKeyPath?: string;
   signingChainPath?: string;
@@ -36,16 +48,26 @@ function trimSlash(u: string): string {
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const port = Number(env.PORT ?? 3000);
+  const mirror = env.OPERATED_FOR_REGISTRAR !== 'true';
+  const int = (name: string, dflt: number, min: number, max: number): number => {
+    const v = env[name] === undefined || env[name] === '' ? dflt : Number(env[name]);
+    if (!Number.isInteger(v) || v < min || v > max) throw new Error(`${name} must be an integer from ${min} to ${max}`);
+    return v;
+  };
   return {
     port,
     publicBaseUrl: trimSlash(env.PUBLIC_BASE_URL ?? `http://localhost:${port}`),
     hubBaseUrl: trimSlash(env.HUB_BASE_URL ?? 'https://api.eudi-hub.gov.de/transparency'),
     syncIntervalMs: Number(env.SYNC_INTERVAL_MS ?? 60 * 60 * 1000),
     dataDir: path.resolve(env.DATA_DIR ?? 'data'),
-    registrarId: env.REGISTRAR_ID ?? 'DE-EUDI-HUB',
+    registrarId: env.REGISTRAR_ID ?? (mirror ? 'DE-EUDI-HUB-MIRROR' : 'DE-EUDI-HUB'),
     country: env.REGISTER_COUNTRY ?? 'DE',
     defaultServiceIdentifier: env.DEFAULT_SERVICE_IDENTIFIER ?? 'default',
     humanReadableRegistryUrl: env.HUMAN_READABLE_REGISTRY_URL ?? 'https://eudi-hub.gov.de',
+    mirror,
+    mirrorOperator: env.MIRROR_OPERATOR || undefined,
+    cancelAfterSnapshots: int('CANCEL_AFTER_SNAPSHOTS', 3, 1, 1000),
+    maxMissingPercent: int('MAX_MISSING_PERCENT', 10, 0, 100),
     signingKeyPath: env.SIGNING_KEY_PATH || undefined,
     signingChainPath: env.SIGNING_CHAIN_PATH || undefined,
     trustAnchorPath: env.TRUST_ANCHOR_PATH || undefined,

@@ -56,6 +56,8 @@ export class ResponderService {
       iat,
       statement_type: statementType,
       request: { method: 'GET', path: q.path, query: q.serialised() },
+      // Not part of EN 319 486: the statement is made by a mirror, not by the registrar.
+      ...(this.cfg.mirror ? { x_mirror: { unofficial: true, source_api: this.cfg.hubBaseUrl } } : {}),
     };
     res.setHeader('x-jku-url', `${this.cfg.publicBaseUrl}/.well-known/jwks.json`); // PRO-5.2-25
     res.status(200).type('application/jwt').send(this.signer.signJws('register-statement+jwt', payload, iat));
