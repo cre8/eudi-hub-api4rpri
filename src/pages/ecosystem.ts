@@ -1,6 +1,8 @@
 import { type Analytics, rolesOf } from '../lib/analytics.ts';
+import { ecosystemGraph } from '../lib/graph.ts';
 import { columns, dataTable, figure, hbar, pairedBars, statTiles } from '../ui/charts.ts';
 import { type Html, L, LH, date, fmt, html, locale, pct, plural, route } from '../ui/dom.ts';
+import { ecosystemChart } from '../ui/graph.ts';
 import { certKindLabel, familyHref, pageHeader, roleLabel, rpLink } from '../ui/parts.ts';
 
 const monthLabel = (ym: string, long = false) =>
@@ -21,6 +23,8 @@ export function ecosystemPage(a: Analytics): Html {
   const families = a.familiesByDemand();
   const demandOnly = families.filter((f) => f.requestedBy.size > 0 && f.providedBy.size === 0);
   const supplyOnly = families.filter((f) => f.providedBy.size > 0 && f.requestedBy.size === 0);
+  const graph = ecosystemGraph(a);
+  const partyList = (ids: Iterable<string>) => html`${[...ids].map((id, i) => html`${i ? ', ' : ''}${rpLink(a.rp(id)!)}`)}`;
   const none = L('None given', 'Keine angegeben');
 
   const authorities = new Map<string, number>();
@@ -109,6 +113,24 @@ export function ecosystemPage(a: Analytics): Html {
         rows: families.map((f) => [html`<a href="${familyHref(f.family.id)}">${a.familyLabel(f.family.id)}</a>`, f.providedBy.size, f.requestedBy.size, f.uses]),
       },
     )}
+    ${figure(
+      L('Who issues what, and who asks for it', 'Wer was ausstellt und wer es anfragt'),
+      L(
+        'Each line connects a party with a credential it declares to issue or to ask for. A party that does both is on both sides. Point at a name to follow its connections.',
+        'Jede Linie verbindet einen Beteiligten mit einem Nachweis, den er auszustellen oder anzufragen angibt. Wer beides tut, steht auf beiden Seiten. Zeigen Sie auf einen Namen, um seinen Verbindungen zu folgen.',
+      ),
+      html`${ecosystemChart(a, graph)}${graph.unlinked.length
+        ? html`<p class="small muted after-chart">${plural(graph.unlinked.length, L('party names', 'Beteiligter nennt'), L('parties name', 'Beteiligte nennen'))} ${L('no credential and', 'keinen Nachweis und')} ${graph.unlinked.length === 1 ? L('is', 'fehlt') : L('are', 'fehlen')} ${L('not shown', 'hier')}: ${partyList(graph.unlinked)}</p>`
+        : ''}`,
+      {
+        head: [L('Credential', 'Nachweis'), L('Issued by', 'Ausgestellt von'), L('Requested by', 'Angefragt von')],
+        rows: families.map((f) => [
+          html`<a href="${familyHref(f.family.id)}">${a.familyLabel(f.family.id)}</a>`,
+          f.providedBy.size ? partyList(f.providedBy) : '–',
+          f.requestedBy.size ? partyList(f.requestedBy) : '–',
+        ]),
+      },
+    )}
     <div class="grid-2">
       <section class="card">
         <h2>${L('Requested, but no registered issuer', 'Angefragt, aber kein registrierter Aussteller')}</h2>
@@ -128,7 +150,7 @@ export function ecosystemPage(a: Analytics): Html {
         )}</p>
         ${supplyOnly.length
           ? html`<ul>${supplyOnly.map(
-              (f) => html`<li><a href="${familyHref(f.family.id)}">${a.familyLabel(f.family.id)}</a>: ${L('issued by', 'ausgestellt von')} ${[...f.providedBy].map((id, i) => html`${i ? ', ' : ''}${rpLink(a.rp(id)!)}`)}</li>`,
+              (f) => html`<li><a href="${familyHref(f.family.id)}">${a.familyLabel(f.family.id)}</a>: ${L('issued by', 'ausgestellt von')} ${partyList(f.providedBy)}</li>`,
             )}</ul>`
           : html`<p class="empty">${L('None', 'Keine')}</p>`}
       </section>

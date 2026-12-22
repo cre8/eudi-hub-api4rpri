@@ -13,6 +13,7 @@ import { qualityPage } from './pages/quality.ts';
 import { rpPage } from './pages/rp.ts';
 import { bindSearch, searchPage } from './pages/search.ts';
 import { installTooltip } from './ui/charts.ts';
+import { installGraphHighlight } from './ui/graph.ts';
 import { type Html, L, LH, date, dateTime, html, preferredLang, route, setPreferredLang } from './ui/dom.ts';
 
 const API = 'https://api.eudi-hub.gov.de/transparency/v1/wallet-relying-parties';
@@ -147,6 +148,7 @@ async function start(): Promise<void> {
     if (!res.ok) throw new Error(`register.json answered ${res.status}`);
     const a = new Analytics((await res.json()) as Register);
     installTooltip();
+    installGraphHighlight();
     document.querySelector('.skip-link')?.addEventListener('click', (e) => {
       e.preventDefault();
       main.focus();

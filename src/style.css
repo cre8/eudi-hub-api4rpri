@@ -951,6 +951,94 @@ a.pair-line:hover .hbar-value {
   fill: var(--axis);
 }
 
+/* Graph: issuers, credentials, asking parties */
+.graph-wrap {
+  overflow-x: auto;
+  margin-top: 0.75rem;
+}
+
+.graph {
+  width: 100%;
+  min-width: 860px;
+  height: auto;
+  display: block;
+}
+
+.graph text {
+  fill: var(--text);
+  font-size: 12.5px;
+}
+
+.graph .graph-head {
+  fill: var(--text-3);
+  font-size: 12px;
+}
+
+.graph .counts {
+  fill: var(--text-2);
+  font-family: var(--mono);
+  font-size: 10.5px;
+}
+
+.graph .name {
+  font-weight: 600;
+}
+
+.graph .hit {
+  fill: transparent;
+}
+
+.graph .box {
+  fill: var(--surface);
+  stroke: var(--axis);
+}
+
+.graph-edge {
+  fill: none;
+  stroke-width: 1.5;
+  opacity: 0.5;
+}
+
+.graph .issues {
+  --c: var(--tone-issue);
+}
+
+.graph .asks {
+  --c: var(--accent);
+}
+
+.graph-edge.issues,
+.graph-edge.asks {
+  stroke: var(--c);
+}
+
+.graph-node circle {
+  fill: var(--c);
+}
+
+.graph.tracing .graph-node:not(.on) {
+  opacity: 0.3;
+}
+
+.graph.tracing .graph-edge {
+  opacity: 0.08;
+}
+
+.graph.tracing .graph-edge.on {
+  opacity: 1;
+  stroke-width: 2;
+}
+
+.graph-node:hover text:not(.counts) {
+  fill: var(--link);
+  text-decoration: underline;
+}
+
+.graph-node:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 /* Heatmaps */
 .heatmap-wrap {
   overflow-x: auto;
@@ -1384,6 +1472,16 @@ details > summary {
     forced-color-adjust: none;
     background: CanvasText;
     fill: CanvasText;
+  }
+  .graph text {
+    fill: CanvasText;
+  }
+  .graph-edge.issues,
+  .graph-edge.asks {
+    stroke: CanvasText;
+  }
+  .graph-edge.issues {
+    stroke-dasharray: 5 3;
   }
   .heatmap .cell {
     forced-color-adjust: none;
