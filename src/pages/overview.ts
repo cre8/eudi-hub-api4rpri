@@ -2,7 +2,7 @@ import { type Analytics, rolesOf, weekOf, weeksBetween } from '../lib/analytics.
 import { CATEGORIES, OTHER_CATEGORY } from '../lib/categories.ts';
 import { columns, figure, hbar, statTiles } from '../ui/charts.ts';
 import { type Html, L, LH, date, dateTime, fmt, html, pct, route, shortDate } from '../ui/dom.ts';
-import { catLabel, claimHref, familyHref } from '../ui/parts.ts';
+import { catLabel, claimHref } from '../ui/parts.ts';
 import { eventList } from './changes.ts';
 
 const API = 'https://api.eudi-hub.gov.de/transparency/v1/wallet-relying-parties';
@@ -122,7 +122,7 @@ export function overviewPage(a: Analytics): Html {
               { max: topFamily.requestedBy.size },
             )}
             <p class="sub after-chart">${L('Other credentials asked for:', 'Weitere angefragte Nachweise:')} ${families.slice(1).map(
-              (f, i) => html`${i ? ', ' : ''}<a href="${familyHref(f.family.id)}">${a.familyLabel(f.family.id)}</a> (${fmt(f.requestedBy.size)})`,
+              (f, i) => html`${i ? ', ' : ''}<a href="${route('search', { asks: f.family.id })}">${a.familyLabel(f.family.id)}</a> (${fmt(f.requestedBy.size)})`,
             )}${families.length < 2 ? L('none', 'keine') : ''}. <a href="${route('fields')}">${L('All fields', 'Alle Felder')} →</a></p>`,
             {
               head: [L('Field', 'Feld'), L('Registered name', 'Registrierter Name'), L('Parties', 'Beteiligte')],
