@@ -54,11 +54,13 @@ Update to the latest image: `podman auto-update` (or enable `systemctl --user en
    # /home/mimo/traefik-dyn/tls.yml, mounted read-only into Traefik at /etc/traefik/dyn
    tls:
      options:
-       tls13:
+       default:            # every router without its own tls.options
+         minVersion: VersionTLS13
+       tls13:              # referenced explicitly by this router
          minVersion: VersionTLS13
    ```
 
-   `core/core-traefik.container` has `Volume=/home/mimo/traefik-dyn:/etc/traefik/dyn:ro` and `--providers.file.directory=/etc/traefik/dyn --providers.file.watch=true` in `Exec=`. Without them the router has an unknown TLS option and Traefik falls back to its defaults. Only this router uses `tls13`; the other sites keep their settings.
+   `core/core-traefik.container` has `Volume=/home/mimo/traefik-dyn:/etc/traefik/dyn:ro` and `--providers.file.directory=/etc/traefik/dyn --providers.file.watch=true` in `Exec=`. The `default` option makes all sites on the server TLS 1.3 only; the explicit `tls13@file` label keeps this router at TLS 1.3 even if the default is relaxed again.
 
 Tested in a rootless Podman VM with this layout, Traefik v2.11 and these units: the container becomes healthy, all 113 e2e checks pass through Traefik, and a restart keeps `log_id` and the events.
 
