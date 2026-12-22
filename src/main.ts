@@ -13,7 +13,7 @@ import { qualityPage } from './pages/quality.ts';
 import { rpPage } from './pages/rp.ts';
 import { bindSearch, searchPage } from './pages/search.ts';
 import { installTooltip } from './ui/charts.ts';
-import { type Html, L, LH, date, html, preferredLang, route, setPreferredLang } from './ui/dom.ts';
+import { type Html, L, LH, date, dateTime, html, preferredLang, route, setPreferredLang } from './ui/dom.ts';
 
 const API = 'https://api.eudi-hub.gov.de/transparency/v1/wallet-relying-parties';
 const DOCS = 'https://eudi-hub.gov.de/api/docs';
@@ -99,13 +99,13 @@ function renderChrome(a: Analytics, section: string): void {
 
   document.querySelector('.skip-link')!.textContent = L('Skip to content', 'Zum Inhalt springen');
   document.querySelector('.unofficial')!.textContent = L('unofficial', 'inoffiziell');
-  document.querySelector('#sync')!.textContent = L(`Synced ${date(a.register.syncedAt)}`, `Stand ${date(a.register.syncedAt)}`);
+  document.querySelector('#sync')!.textContent = L(`Synced ${dateTime(a.register.syncedAt)}`, `Stand ${dateTime(a.register.syncedAt)}`);
 
   const api = html`<a href="${API}" target="_blank" rel="noopener noreferrer">${L('EUDI Hub transparency API', 'Transparenz-API des EUDI Hub')}</a>`;
   const docs = html`<a href="${DOCS}" target="_blank" rel="noopener noreferrer">${L('API documentation', 'API-Dokumentation')}</a>`;
   footer.innerHTML = LH(
-    html`Register state ${date(a.register.syncedAt)} · crawled nightly since ${date(a.register.snapshots[0])} · source: ${api} (live register, not the sandbox; ${docs}). Not an official EUDI Hub service.`,
-    html`Registerstand ${date(a.register.syncedAt)} · nächtlich abgerufen seit ${date(a.register.snapshots[0])} · Quelle: ${api} (Live-Register, nicht die Sandbox; ${docs}). Kein offizieller Dienst des EUDI Hub.`,
+    html`Register state ${dateTime(a.register.syncedAt)} · crawled nightly since ${date(a.register.snapshots[0])} · source: ${api} (live register, not the sandbox; ${docs}). Not an official EUDI Hub service.`,
+    html`Registerstand ${dateTime(a.register.syncedAt)} · nächtlich abgerufen seit ${date(a.register.snapshots[0])} · Quelle: ${api} (Live-Register, nicht die Sandbox; ${docs}). Kein offizieller Dienst des EUDI Hub.`,
   ).toString();
 }
 
