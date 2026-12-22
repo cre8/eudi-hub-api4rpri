@@ -1,0 +1,11 @@
+[Unit]
+Description=Nightly eudi-hub-api4rpri backup
+
+[Timer]
+# After the hub's nightly sync (23:00 UTC) and away from the other backups (03:00, 03:30).
+OnCalendar=*-*-* 04:00:00
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

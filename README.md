@@ -42,7 +42,7 @@ journalctl --user -u eudi-hub-api4rpri -f
 Update to the latest image: `podman auto-update` (or enable `systemctl --user enable --now podman-auto-update.timer` for a daily check). Pin a version by setting `Image=ghcr.io/cre8/eudi-hub-api4rpri:<version>` instead.
 
 - The container runs as user `node`. Port 3000 is reachable only on `root_tr`, so only through Traefik.
-- **Back up the volume `eudi-hub-api4rpri-data`.** It holds the event log, `log_id` and the signing keys. Losing it starts a new log (new `log_id`, epoch 1) with a new trust anchor, and every earlier signed statement and tree head becomes unverifiable.
+- **The volume `eudi-hub-api4rpri-data` is backed up nightly** (restic, encrypted, to Google Drive; restore-tested): see [deploy/backup/README.md](deploy/backup/README.md). It holds the event log, `log_id` and the signing keys. Losing it starts a new log (new `log_id`, epoch 1) with a new trust anchor, and every earlier signed statement and tree head becomes unverifiable.
 - The units start at boot (lingering is enabled for the user).
 - Alternative without Quadlet: `cp .env.example .env && podman-compose up -d` uses `docker-compose.yml` with the same labels. Containers started that way are not restarted after a reboot unless `podman-restart.service` is enabled.
 - To use registrar-issued signing keys: add `Volume=%h/eudi-hub-api4rpri-keys:/keys:ro,Z` and set the three `SIGNING_*` paths in the env file.

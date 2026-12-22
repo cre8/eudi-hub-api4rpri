@@ -1,0 +1,8 @@
+[Unit]
+Description=eudi-hub-api4rpri backup (data volume + units) to Google Drive (restic)
+
+[Service]
+Type=oneshot
+ExecStart=%h/backups/eudi-hub-api4rpri/backup.sh
+Nice=10
+IOSchedulingClass=idle
