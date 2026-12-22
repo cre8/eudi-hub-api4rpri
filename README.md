@@ -48,7 +48,7 @@ Update to the latest image: `podman auto-update` (or enable `systemctl --user en
 ### Server prerequisites
 
 1. **DNS:** `registrar.eudi-wallet.dev` must be *DNS only* (not Cloudflare-proxied) and point at the server, because `myresolver` uses the TLS-ALPN challenge. Traefik v2 does not retry a failed certificate request by itself; restarting this service makes it ask again.
-2. **TLS 1.3 only (PRO-5.8-02):** the router sets `tls.options=tls13@file`, which needs Traefik's file provider with these options. Set up on the server on 2026-12-22:
+2. **TLS 1.3 only (PRO-5.8-02):** comes from Traefik's `default` TLS option, set through the file provider on the server (2026-12-22):
 
    ```yaml
    # /home/mimo/traefik-dyn/tls.yml, mounted read-only into Traefik at /etc/traefik/dyn
@@ -56,11 +56,11 @@ Update to the latest image: `podman auto-update` (or enable `systemctl --user en
      options:
        default:            # every router without its own tls.options
          minVersion: VersionTLS13
-       tls13:              # referenced explicitly by this router
+       tls13:
          minVersion: VersionTLS13
    ```
 
-   `core/core-traefik.container` has `Volume=/home/mimo/traefik-dyn:/etc/traefik/dyn:ro` and `--providers.file.directory=/etc/traefik/dyn --providers.file.watch=true` in `Exec=`. The `default` option makes all sites on the server TLS 1.3 only; the explicit `tls13@file` label keeps this router at TLS 1.3 even if the default is relaxed again.
+   `core/core-traefik.container` has `Volume=/home/mimo/traefik-dyn:/etc/traefik/dyn:ro` and `--providers.file.directory=/etc/traefik/dyn --providers.file.watch=true` in `Exec=`. The router deliberately sets no `tls.options` of its own: when routers on one Traefik use different TLS options, Traefik answers `421 Misdirected Request` to browsers that reuse one HTTP/2 connection for several of its sites.
 
 Tested in a rootless Podman VM with this layout, Traefik v2.11 and these units: the container becomes healthy, all 113 e2e checks pass through Traefik, and a restart keeps `log_id` and the events.
 

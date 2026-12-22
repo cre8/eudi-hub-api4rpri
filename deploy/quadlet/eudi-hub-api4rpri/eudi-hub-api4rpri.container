@@ -27,8 +27,9 @@ Label="traefik.http.routers.api4rpri.rule=Host(`registrar.eudi-wallet.dev`)"
 Label=traefik.http.routers.api4rpri.entrypoints=websecure
 Label=traefik.http.routers.api4rpri.tls=true
 Label=traefik.http.routers.api4rpri.tls.certresolver=myresolver
-# TLS 1.3 only (PRO-5.8-02): needs the Traefik file provider with options "tls13" (README)
-Label=traefik.http.routers.api4rpri.tls.options=tls13@file
+# TLS 1.3 only (PRO-5.8-02) comes from Traefik's "default" TLS option (README). No router-specific
+# tls.options: different options per router make Traefik answer 421 to browsers that reuse
+# one HTTP/2 connection for several sites on the server.
 Label=traefik.http.routers.api4rpri.middlewares=api4rpri-headers
 Label=traefik.http.middlewares.api4rpri-headers.headers.stsSeconds=31536000
 Label=traefik.http.middlewares.api4rpri-headers.headers.stsIncludeSubdomains=true
