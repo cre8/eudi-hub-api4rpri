@@ -66,7 +66,7 @@ function page(a: Analytics): { html: Html; section: string; title: string } {
     case 'ecosystem':
       return { html: ecosystemPage(a), section, title: L('Ecosystem', 'Ökosystem') };
     case 'changes':
-      return { html: changesPage(a, params.kind), section, title: L('Changes', 'Änderungen') };
+      return { html: changesPage(a, params), section, title: L('Changes', 'Änderungen') };
     case 'quality':
       return { html: qualityPage(a), section, title: L('Data quality', 'Datenqualität') };
     default:

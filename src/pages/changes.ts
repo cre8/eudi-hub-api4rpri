@@ -1,6 +1,6 @@
 import type { Analytics } from '../lib/analytics.ts';
 import type { EventKind, RegisterEvent } from '../lib/types.ts';
-import { type Html, L, LH, date, fmt, html, locale, pick, plural, truncate } from '../ui/dom.ts';
+import { type Html, L, LH, date, fmt, html, locale, pick, plural, route, truncate } from '../ui/dom.ts';
 import { certKindLabel, pageHeader, rpHref } from '../ui/parts.ts';
 
 const EVENT_LABELS: Record<EventKind, [string, string]> = {
@@ -28,14 +28,40 @@ function detail(a: Analytics, e: RegisterEvent): string {
   return e.detail;
 }
 
-/** What an event is about, for its colour and tag. */
-function eventGroup(kind: EventKind): { tone: string; tag: string } {
-  if (kind === 'certificate-revoked') return { tone: 'var(--tone-gone)', tag: L('Certificate', 'Zertifikat') };
-  if (kind.endsWith('-removed')) return { tone: 'var(--tone-gone)', tag: L('Removed', 'Entfernt') };
-  if (kind.startsWith('use-')) return { tone: kind === 'use-registered' ? 'var(--tone-new)' : 'var(--tone-neutral)', tag: L('Use', 'Verwendung') };
-  if (kind.startsWith('attestation-')) return { tone: 'var(--tone-issue)', tag: L('Attestation', 'Nachweis') };
-  return { tone: kind === 'rp-status' ? 'var(--tone-neutral)' : 'var(--tone-party)', tag: L('Party', 'Beteiligter') };
+type Topic = 'certificate' | 'removed' | 'use' | 'attestation' | 'party';
+const TOPICS: Record<Topic, [string, string]> = {
+  use: ['Use', 'Verwendung'],
+  attestation: ['Attestation', 'Nachweis'],
+  party: ['Party', 'Beteiligter'],
+  certificate: ['Certificate', 'Zertifikat'],
+  removed: ['Removed', 'Entfernt'],
+};
+
+/** What an event is about, for its colour, tag and the topic filter. */
+function eventGroup(kind: EventKind): { topic: Topic; tone: string; tag: string } {
+  const topic: Topic =
+    kind === 'certificate-revoked' ? 'certificate'
+    : kind.endsWith('-removed') ? 'removed'
+    : kind.startsWith('use-') ? 'use'
+    : kind.startsWith('attestation-') ? 'attestation'
+    : 'party';
+  const tone =
+    topic === 'certificate' || topic === 'removed' ? 'var(--tone-gone)'
+    : topic === 'use' ? (kind === 'use-registered' ? 'var(--tone-new)' : 'var(--tone-neutral)')
+    : topic === 'attestation' ? 'var(--tone-issue)'
+    : kind === 'rp-status' ? 'var(--tone-neutral)' : 'var(--tone-party)';
+  return { topic, tone, tag: L(...TOPICS[topic]) };
 }
+
+export const monthName = (ym: string) => new Date(`${ym}-01T00:00:00Z`).toLocaleDateString(locale(), { month: 'long', year: 'numeric', timeZone: 'UTC' });
+
+/** The parties in the register with an event in the month (YYYY-MM): what the search's "Changed in" filter lists. */
+export function partiesChangedIn(a: Analytics, ym: string): Set<string> {
+  return new Set(a.register.events.filter((e) => e.at.startsWith(ym) && a.rp(e.rpId)).map((e) => e.rpId));
+}
+
+/** The months with events, newest first. */
+export const eventMonths = (a: Analytics) => [...new Set(a.register.events.map((e) => e.at.slice(0, 7)))].sort().reverse();
 
 /** A feed of events, newest first. A date is printed once for all events of that day. */
 export function eventList(a: Analytics, events: RegisterEvent[]): Html {
@@ -53,27 +79,48 @@ export function eventList(a: Analytics, events: RegisterEvent[]): Html {
   })}</ol>`;
 }
 
-export function changesPage(a: Analytics, kind?: string): Html {
+export interface ChangesParams {
+  kind?: string;
+  /** What the events are about, as the tags group them: use, attestation, party, certificate, removed. */
+  topic?: string;
+  /** YYYY-MM */
+  month?: string;
+}
+
+export function changesPage(a: Analytics, p: ChangesParams = {}): Html {
+  const { kind, topic, month } = p;
   const { events, snapshots } = a.register;
-  const shown = kind ? events.filter((e) => e.kind === kind) : events;
+  const shown = events.filter(
+    (e) => (!kind || e.kind === kind) && (!topic || eventGroup(e.kind).topic === topic) && (!month || e.at.startsWith(month)),
+  );
   const kinds = [...new Set(events.map((e) => e.kind))];
+  const topics = (Object.keys(TOPICS) as Topic[]).filter((t) => events.some((e) => eventGroup(e.kind).topic === t));
   const n = snapshots.length;
   const months = new Map<string, RegisterEvent[]>();
   for (const e of shown) months.set(e.at.slice(0, 7), [...(months.get(e.at.slice(0, 7)) ?? []), e]);
-  const monthName = (ym: string) => new Date(`${ym}-01T00:00:00Z`).toLocaleDateString(locale(), { month: 'long', year: 'numeric', timeZone: 'UTC' });
-  // What happened in a month, by what the events are about.
-  const summary = (list: RegisterEvent[]) => {
-    const groups = new Map<string, { tone: string; n: number }>();
+  // What happened in a month, by what the events are about. Each number opens that month's events of the topic.
+  const summary = (ym: string, list: RegisterEvent[]) => {
+    const groups = new Map<Topic, { tone: string; tag: string; n: number }>();
     for (const e of list) {
       const g = eventGroup(e.kind);
-      const entry = groups.get(g.tag) ?? { tone: g.tone, n: 0 };
+      const entry = groups.get(g.topic) ?? { tone: g.tone, tag: g.tag, n: 0 };
       entry.n++;
-      groups.set(g.tag, entry);
+      groups.set(g.topic, entry);
     }
     return html`<ul class="legend month-summary">${[...groups.entries()]
       .sort((x, y) => y[1].n - x[1].n)
-      .map(([tag, g]) => html`<li style="--c:${g.tone}">${tag}<b>${fmt(g.n)}</b></li>`)}</ul>`;
+      .map(([t, g]) => html`<li style="--c:${g.tone}"><a href="${route('changes', { topic: t, month: ym })}">${g.tag}<b>${fmt(g.n)}</b></a></li>`)}</ul>`;
   };
+  // The parties behind a month's events, in the search. Only for all events: a filtered month counts fewer.
+  const parties = (ym: string) => {
+    const size = partiesChangedIn(a, ym).size;
+    return size ? html` <a class="month-parties" href="${route('search', { changed: ym })}">${plural(size, L('organisation', 'Organisation'), L('organisations', 'Organisationen'))}</a>` : '';
+  };
+  const select = (name: string, label: string, value: string | undefined, options: [string, string][]) =>
+    html`<label class="filter"><span>${label}</span><select name="${name}">
+      <option value="">${L('All', 'Alle')}</option>
+      ${options.map(([v, l]) => html`<option value="${v}"${v === value ? html` selected` : ''}>${l}</option>`)}
+    </select></label>`;
   return html`
     ${pageHeader(
       L('Changes', 'Änderungen'),
@@ -82,17 +129,18 @@ export function changesPage(a: Analytics, kind?: string): Html {
         html`Daten, die das Register selbst nennt (Registrierungen, Widerrufe), und Änderungen aus dem Vergleich der nächtlichen Abrufe (Entfernungen, Statuswechsel, neue Beteiligte). Die Abrufhistorie beginnt am ${date(snapshots[0])}, bisher ${plural(n, 'Abruf', 'Abrufe')}.`,
       ),
     )}
-    <form class="inline-form" data-nav="changes"><label class="filter"><span>${L('Kind', 'Art')}</span><select name="kind">
-      <option value="">${L('All', 'Alle')}</option>
-      ${kinds.map((k) => html`<option value="${k}"${k === kind ? html` selected` : ''}>${eventLabel(k)}</option>`)}
-    </select></label></form>
+    <form class="inline-form" data-nav="changes">
+      ${select('topic', L('Topic', 'Thema'), topic, topics.map((t) => [t, L(...TOPICS[t])]))}
+      ${select('kind', L('Kind', 'Art'), kind, kinds.map((k) => [k, eventLabel(k)]))}
+      ${select('month', L('Month', 'Monat'), month, eventMonths(a).map((ym) => [ym, monthName(ym)]))}
+    </form>
     <p class="result-count" role="status">${plural(shown.length, L('event', 'Ereignis'), L('events', 'Ereignisse'))}${
       months.size > 1 ? html` · ${[...months.keys()].map((ym, i) => html`${i ? ' · ' : ''}<a href="#month-${ym}" data-anchor>${monthName(ym)}</a>`)}` : ''
     }</p>
     ${shown.length === 0 ? html`<section class="card">${eventList(a, [])}</section>` : ''}
     ${[...months.entries()].map(
       ([ym, list]) => html`<section class="card" id="month-${ym}">
-        <div class="section-head"><h2>${monthName(ym)} <span class="count">${list.length}</span></h2>${kind ? '' : summary(list)}</div>
+        <div class="section-head"><h2>${monthName(ym)} <span class="count">${list.length}</span>${kind || topic ? '' : parties(ym)}</h2>${kind || topic ? '' : summary(ym, list)}</div>
         ${eventList(a, list)}
       </section>`,
     )}`;

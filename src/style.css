@@ -1329,6 +1329,9 @@ td.num {
 
 .inline-form {
   margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
 }
 
 .result-count {
@@ -1392,6 +1395,13 @@ td.num {
 
 .month-summary {
   margin: 0;
+}
+
+.month-parties {
+  margin-left: 0.5rem;
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  font-weight: 400;
 }
 
 .cred-card h3 {
