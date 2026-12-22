@@ -79,11 +79,11 @@ export function fieldsPage(a: Analytics, familyParam?: string): Html {
     };
   };
   const purposes = [...CATEGORIES, OTHER_CATEGORY]
-    .map((c) => ({ label: catLabel(c.id), href: route('search', { category: c.id, family }), uses: uses.filter((u) => u.use.categories.includes(c.id)) }))
+    .map((c) => ({ label: catLabel(c.id), href: route('search', { category: c.id, asks: family }), uses: uses.filter((u) => u.use.categories.includes(c.id)) }))
     .sort((x, y) => partiesOf(y.uses).size - partiesOf(x.uses).size);
   const sectors = [
-    { label: L('Public sector bodies', 'Öffentliche Stellen'), href: route('search', { sector: 'public', family }), uses: uses.filter((u) => u.rp.isPublic) },
-    { label: L('Private', 'Privat'), href: route('search', { sector: 'private', family }), uses: uses.filter((u) => !u.rp.isPublic) },
+    { label: L('Public sector bodies', 'Öffentliche Stellen'), href: route('search', { sector: 'public', asks: family }), uses: uses.filter((u) => u.rp.isPublic) },
+    { label: L('Private', 'Privat'), href: route('search', { sector: 'private', asks: family }), uses: uses.filter((u) => !u.rp.isPublic) },
   ];
   const shareLegend = L('Share of the row', 'Anteil der Zeile');
   const wholes = Object.entries(CLAIM_PARENTS[family] ?? {});
@@ -98,8 +98,8 @@ export function fieldsPage(a: Analytics, familyParam?: string): Html {
     )}
     ${statTiles([
       { label: L('Median fields per intended use', 'Median der Felder je Verwendung'), value: fmt(median(sizes)), note: usesNote(sizes.length) },
-      { label: L('Median, public sector bodies', 'Median, öffentliche Stellen'), value: fmt(median(pubSizes)), note: usesNote(pubSizes.length), href: route('search', { sector: 'public' }) },
-      { label: L('Median, private', 'Median, Private'), value: fmt(median(privSizes)), note: usesNote(privSizes.length), href: route('search', { sector: 'private' }) },
+      { label: L('Median, public sector bodies', 'Median, öffentliche Stellen'), value: fmt(median(pubSizes)), note: usesNote(pubSizes.length), href: route('search', { sector: 'public', role: 'verifier' }) },
+      { label: L('Median, private', 'Median, Private'), value: fmt(median(privSizes)), note: usesNote(privSizes.length), href: route('search', { sector: 'private', role: 'verifier' }) },
       { label: L('Largest request', 'Größte Anfrage'), value: maxSize, note: L('fields', 'Felder') },
       { label: L('Ask only for an age check', 'Fragen nur eine Altersprüfung an'), value: ageOnly, note: L('intended uses', 'beabsichtigte Verwendungen') },
     ])}

@@ -69,8 +69,10 @@ function matchesFilters(rp: RelyingParty, p: SearchParams): boolean {
   if (p.sector === 'private' && rp.isPublic) return false;
   if (p.authority && rp.authority?.name !== p.authority) return false;
   if (p.family && !rp.uses.some((u) => u.credentials.some((c) => c.family === p.family)) && !rp.provides.some((x) => x.family === p.family)) return false;
-  if (p.asks && !rp.uses.some((u) => u.credentials.some((c) => c.family === p.asks))) return false;
-  if (p.category && !rp.uses.some((u) => u.categories.includes(p.category!))) return false;
+  // "Asks for" and "Purpose" together must meet in one intended use, as the result cards show it.
+  const useMatches = (u: RelyingParty['uses'][number]) =>
+    (!p.asks || u.credentials.some((c) => c.family === p.asks)) && (!p.category || u.categories.includes(p.category));
+  if ((p.asks || p.category) && !rp.uses.some(useMatches)) return false;
   return true;
 }
 
