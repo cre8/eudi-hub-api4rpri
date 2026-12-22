@@ -1,5 +1,6 @@
 import { ROLE_LABELS, type rolesOf, type Analytics } from '../lib/analytics.ts';
 import { categoryLabel } from '../lib/categories.ts';
+import { byGroup, childrenOf, fieldGroup, hasFieldLabel } from '../lib/fields.ts';
 import type { IntendedUse, RelyingParty } from '../lib/types.ts';
 import { type Html, L, date, extLink, html, pick, preferredLang, route } from './dom.ts';
 
@@ -39,10 +40,19 @@ export function certKindLabel(kind: string): string {
   return kind.replace(/_/g, ' ');
 }
 
+/** Fields as chips with plain names, related fields next to each other; the registered path is the tooltip. */
 export function claimChips(a: Analytics, keys: Iterable<string>, highlight?: string): Html {
-  return html`<ul class="chips">${[...keys].map(
-    (k) => html`<li><a class="chip${k === highlight ? ' chip-on' : ''}" href="${claimHref(k)}">${a.claimLabel(k)}</a></li>`,
-  )}</ul>`;
+  const sorted = byGroup(new Set(keys));
+  return html`<ul class="chips">${sorted.map((k, i) => {
+    const on = k === highlight || childrenOf(k)?.includes(highlight ?? '');
+    const gap = i > 0 && fieldGroup(k) !== fieldGroup(sorted[i - 1]!);
+    return html`<li${gap ? html` class="chip-gap"` : ''}><a class="chip${on ? ' chip-on' : ''}" href="${claimHref(k)}" title="${a.claimPath(k)}">${a.claimLabel(k)}</a></li>`;
+  })}</ul>`;
+}
+
+/** The plain name, followed by the registered path when the two differ. */
+export function claimName(a: Analytics, key: string): Html {
+  return html`${a.claimLabel(key)}${hasFieldLabel(key) ? html` <code class="path">${a.claimPath(key)}</code>` : ''}`;
 }
 
 export function categoryChips(ids: string[]): Html {

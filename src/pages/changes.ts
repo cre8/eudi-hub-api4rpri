@@ -1,6 +1,6 @@
 import type { Analytics } from '../lib/analytics.ts';
 import type { EventKind, RegisterEvent } from '../lib/types.ts';
-import { type Html, L, LH, date, html, pick, plural, truncate } from '../ui/dom.ts';
+import { type Html, L, LH, date, fmt, html, locale, pick, plural, truncate } from '../ui/dom.ts';
 import { certKindLabel, pageHeader, rpHref } from '../ui/parts.ts';
 
 const EVENT_LABELS: Record<EventKind, [string, string]> = {
@@ -37,12 +37,14 @@ function eventGroup(kind: EventKind): { tone: string; tag: string } {
   return { tone: kind === 'rp-status' ? 'var(--tone-neutral)' : 'var(--tone-party)', tag: L('Party', 'Beteiligter') };
 }
 
+/** A feed of events, newest first. A date is printed once for all events of that day. */
 export function eventList(a: Analytics, events: RegisterEvent[]): Html {
   if (events.length === 0) return html`<p class="empty">${L('No changes.', 'Keine Änderungen.')}</p>`;
-  return html`<ol class="events">${events.map((e) => {
+  return html`<ol class="events">${events.map((e, i) => {
     const g = eventGroup(e.kind);
     const d = detail(a, e);
-    return html`<li style="--c:${g.tone}">
+    const sameDay = i > 0 && events[i - 1]!.at.slice(0, 10) === e.at.slice(0, 10);
+    return html`<li style="--c:${g.tone}"${sameDay ? html` class="same-day"` : ''}>
       <time datetime="${e.at}">${date(e.at)}</time>
       <span class="event-dot" aria-hidden="true"></span>
       <div class="event-body"><a href="${rpHref(e.rpId)}">${e.rpName}</a> · <span class="event-kind">${eventLabel(e.kind)}</span>${d ? html`<span class="event-detail">${d}</span>` : ''}</div>
@@ -56,6 +58,22 @@ export function changesPage(a: Analytics, kind?: string): Html {
   const shown = kind ? events.filter((e) => e.kind === kind) : events;
   const kinds = [...new Set(events.map((e) => e.kind))];
   const n = snapshots.length;
+  const months = new Map<string, RegisterEvent[]>();
+  for (const e of shown) months.set(e.at.slice(0, 7), [...(months.get(e.at.slice(0, 7)) ?? []), e]);
+  const monthName = (ym: string) => new Date(`${ym}-01T00:00:00Z`).toLocaleDateString(locale(), { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  // What happened in a month, by what the events are about.
+  const summary = (list: RegisterEvent[]) => {
+    const groups = new Map<string, { tone: string; n: number }>();
+    for (const e of list) {
+      const g = eventGroup(e.kind);
+      const entry = groups.get(g.tag) ?? { tone: g.tone, n: 0 };
+      entry.n++;
+      groups.set(g.tag, entry);
+    }
+    return html`<ul class="legend month-summary">${[...groups.entries()]
+      .sort((x, y) => y[1].n - x[1].n)
+      .map(([tag, g]) => html`<li style="--c:${g.tone}">${tag}<b>${fmt(g.n)}</b></li>`)}</ul>`;
+  };
   return html`
     ${pageHeader(
       L('Changes', 'Änderungen'),
@@ -68,6 +86,14 @@ export function changesPage(a: Analytics, kind?: string): Html {
       <option value="">${L('All', 'Alle')}</option>
       ${kinds.map((k) => html`<option value="${k}"${k === kind ? html` selected` : ''}>${eventLabel(k)}</option>`)}
     </select></label></form>
-    <p class="result-count" role="status">${plural(shown.length, L('event', 'Ereignis'), L('events', 'Ereignisse'))}</p>
-    <section class="card">${eventList(a, shown)}</section>`;
+    <p class="result-count" role="status">${plural(shown.length, L('event', 'Ereignis'), L('events', 'Ereignisse'))}${
+      months.size > 1 ? html` · ${[...months.keys()].map((ym, i) => html`${i ? ' · ' : ''}<a href="#month-${ym}" data-anchor>${monthName(ym)}</a>`)}` : ''
+    }</p>
+    ${shown.length === 0 ? html`<section class="card">${eventList(a, [])}</section>` : ''}
+    ${[...months.entries()].map(
+      ([ym, list]) => html`<section class="card" id="month-${ym}">
+        <div class="section-head"><h2>${monthName(ym)} <span class="count">${list.length}</span></h2>${kind ? '' : summary(list)}</div>
+        ${eventList(a, list)}
+      </section>`,
+    )}`;
 }

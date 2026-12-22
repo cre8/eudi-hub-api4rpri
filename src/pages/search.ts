@@ -36,7 +36,10 @@ function indexFor(a: Analytics): MiniSearch<Doc> {
       credentials: [...rp.uses.flatMap((u) => u.credentials), ...rp.provides]
         .map((c) => `${a.familyLabel(c.family, 'en')} ${a.familyLabel(c.family, 'de')} ${c.type}`)
         .join(' '),
-      fields: rp.uses.flatMap((u) => u.credentials.flatMap((c) => c.claims.map((cl) => cl.path))).join(' '),
+      // Registered paths and the plain names in both languages, so "Postleitzahl" finds address/postal_code.
+      fields: rp.uses
+        .flatMap((u) => u.credentials.flatMap((c) => c.claims.map((cl) => `${cl.path} ${a.claimLabel(cl.key, 'en')} ${a.claimLabel(cl.key, 'de')}`)))
+        .join(' '),
       authority: rp.authority?.name ?? '',
     })),
   );
@@ -118,10 +121,20 @@ function resultCard(a: Analytics, rp: RelyingParty, p: SearchParams, q: string):
   );
   const shown = terms.length
     ? uses.filter((u) => {
-        const hay = JSON.stringify([u.purpose, u.credentials.map((c) => [c.type, c.claims.map((cl) => cl.path)])]).toLowerCase();
+        const hay = JSON.stringify([
+          u.purpose,
+          u.credentials.map((c) => [c.type, a.familyLabel(c.family, 'en'), a.familyLabel(c.family, 'de'), c.claims.map((cl) => [cl.path, a.claimLabel(cl.key, 'en'), a.claimLabel(cl.key, 'de')])]),
+        ]).toLowerCase();
         return terms.some((t) => hay.includes(t));
       })
     : uses;
+  // Uses that ask for exactly the same credentials and fields are shown once.
+  const bySignature = new Map<string, typeof shown>();
+  for (const u of shown) {
+    const sig = u.credentials.map((c) => `${c.family} ${c.claims.map((cl) => cl.key).sort().join(',')}`).sort().join(' | ');
+    bySignature.set(sig, [...(bySignature.get(sig) ?? []), u]);
+  }
+  const groups = [...bySignature.values()];
   const issued = [...new Set(rp.provides.map((x) => a.familyLabel(x.family)))];
   return html`<article class="card result">
     <header>
@@ -130,8 +143,17 @@ function resultCard(a: Analytics, rp: RelyingParty, p: SearchParams, q: string):
         ${issued.length ? html`<span class="badge">${L('Issues', 'Stellt aus:')} ${issued.join(', ')}</span>` : ''}</p>
       ${pick(rp.description) ? html`<p class="muted">${truncate(pick(rp.description), 220)}</p>` : ''}
     </header>
-    ${shown.slice(0, 3).map((u) => useCard(a, rp, u))}
-    ${shown.length > 3 || uses.length > shown.length
+    ${groups.slice(0, 3).map(
+      (g) => html`<div>${useCard(a, rp, g[0]!)}${
+        g.length > 1
+          ? html`<p class="muted small same-request">${L(
+              `Registered ${g.length} times with the same credentials and fields. Other purposes:`,
+              `${g.length}-mal mit denselben Nachweisen und Feldern registriert. Weitere Zwecke:`,
+            )} ${g.slice(1).map((u, i) => html`${i ? '; ' : ''}“${truncate(pick(u.purpose), 90)}”`)}</p>`
+          : ''
+      }</div>`,
+    )}
+    ${groups.length > 3 || uses.length > shown.length
       ? html`<p><a href="${rpHref(rp.id)}">${L(`${rp.uses.length} intended uses in total`, `${rp.uses.length} beabsichtigte Verwendungen insgesamt`)}</a></p>`
       : ''}
   </article>`;

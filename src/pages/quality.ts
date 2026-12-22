@@ -1,4 +1,5 @@
 import type { Analytics } from '../lib/analytics.ts';
+import { CLAIM_PARENTS } from '../lib/fields.ts';
 import { QUALITY_RULES } from '../lib/quality.ts';
 import { dataTable } from '../ui/charts.ts';
 import { type Html, L, LH, html, preferredLang } from '../ui/dom.ts';
@@ -50,6 +51,23 @@ export function qualityPage(a: Analytics): Html {
           const [family, name] = from.split('|');
           return [a.familyLabel(family!), html`<code>${name}</code>`, html`<code>${to}</code>`];
         }),
+      })}
+    </section>
+    <section class="card" id="counting">
+      <h2>${L('How fields are counted', 'Wie Felder gezählt werden')}</h2>
+      <p class="sub">${LH(
+        html`A request for a whole entry reaches every field in it, so it counts under each of them and not as one field. Several age thresholds of one credential (<code>age_equal_or_over/16</code>, <code>/18</code>, …) count as one field in the number of fields per intended use: each answers yes or no. Statistics count parties, not intended uses, wherever a party that registers the same request several times would otherwise weigh more.`,
+        html`Eine Anfrage nach einem ganzen Eintrag erreicht jedes Feld darin; sie zählt daher bei jedem davon und nicht als ein Feld. Mehrere Altersgrenzen eines Nachweises (<code>age_equal_or_over/16</code>, <code>/18</code>, …) zählen bei der Zahl der Felder je Verwendung als ein Feld: Jede beantwortet nur ja oder nein. Statistiken zählen Beteiligte statt beabsichtigter Verwendungen, wo ein Beteiligter mit mehrfach registrierter gleicher Anfrage sonst stärker ins Gewicht fiele.`,
+      )}</p>
+      ${dataTable({
+        head: [L('Credential', 'Nachweis'), L('Whole entry', 'Ganzer Eintrag'), L('Counted as', 'Zählt als')],
+        rows: Object.entries(CLAIM_PARENTS).flatMap(([family, parents]) =>
+          Object.entries(parents).map(([parent, parts]) => [
+            a.familyLabel(family),
+            html`<code>${parent}</code>`,
+            html`${parts.map((c, i) => html`${i ? ', ' : ''}<code>${parent}/${c}</code>`)}`,
+          ]),
+        ),
       })}
     </section>`;
 }

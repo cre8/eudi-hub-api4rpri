@@ -12,6 +12,10 @@ export interface Bar {
   tip?: string;
   /** Printed after the value, e.g. "of 34". Stays out of the bar end label. */
   note?: string;
+  /** A technical name printed small after the label, e.g. the registered field path. */
+  code?: string;
+  /** Columns only: the period is not over yet, so the column is drawn hatched. */
+  partial?: boolean;
 }
 
 export interface TableView {
@@ -19,7 +23,7 @@ export interface TableView {
   rows: (string | number | Html)[][];
 }
 
-export function figure(title: string, subtitle: string | null, chart: Html, table?: TableView): Html {
+export function figure(title: string, subtitle: string | Html | null, chart: Html, table?: TableView): Html {
   return html`<figure class="card chart">
     <figcaption><h3>${title}</h3>${subtitle ? html`<p class="sub">${subtitle}</p>` : ''}</figcaption>
     ${chart}
@@ -44,7 +48,7 @@ export function hbar(bars: Bar[], opts: { max?: number; format?: (n: number) => 
     const width = max > 0 ? (b.value / max) * 100 : 0;
     const tip = b.tip ?? `${b.label}: ${f(b.value)}${b.note ? ` ${b.note}` : ''}`;
     const lead = top > 0 && b.value === top ? ' hbar-lead' : '';
-    const inner = html`<span class="hbar-top"><span class="hbar-label" title="${b.label}">${b.label}</span><span class="hbar-value">${f(b.value)}</span></span>
+    const inner = html`<span class="hbar-top"><span class="hbar-label" title="${b.label}">${b.label}${b.code ? html` <code class="hbar-code">${b.code}</code>` : ''}</span><span class="hbar-value">${f(b.value)}</span></span>
       <span class="hbar-track"><span class="hbar-bar" style="--w:${width.toFixed(2)}%"></span></span>`;
     return b.href
       ? html`<li><a class="hbar-row${lead}" href="${b.href}" data-tip="${tip}" aria-label="${tip}">${inner}</a></li>`
@@ -52,11 +56,15 @@ export function hbar(bars: Bar[], opts: { max?: number; format?: (n: number) => 
   })}</ul>`;
 }
 
-function niceMax(v: number): number {
-  if (v <= 5) return Math.max(v, 1);
-  const pow = 10 ** Math.floor(Math.log10(v));
-  const step = [1, 2, 2.5, 5, 10].find((s) => s * pow * 4 >= v)! * pow;
-  return Math.ceil(v / step) * step;
+/** Axis top and tick step, both whole numbers, with at most five steps so every label is exact. */
+export function niceAxis(v: number): { max: number; step: number } {
+  if (v <= 5) return { max: Math.max(Math.ceil(v), 1), step: 1 };
+  for (let pow = 1; ; pow *= 10) {
+    for (const m of [1, 2, 5]) {
+      const step = m * pow;
+      if (step * 5 >= v) return { max: Math.ceil(v / step) * step, step };
+    }
+  }
 }
 
 /** Vertical columns along an ordered axis (time or a count). `highlight` marks one column and prints its value. */
@@ -65,17 +73,18 @@ export function columns(bars: Bar[], opts: { height?: number; every?: number; hi
   const W = 1120;
   const H = opts.height ?? 220;
   const pad = { l: 36, r: 8, t: 20, b: 28 };
-  const max = niceMax(Math.max(...bars.map((b) => b.value)));
-  const ticks = max <= 5 ? max : 4;
+  const { max, step } = niceAxis(Math.max(...bars.map((b) => b.value)));
   const band = (W - pad.l - pad.r) / bars.length;
   const bw = Math.min(56, Math.max(2, band * 0.72));
   const y = (v: number) => pad.t + (H - pad.t - pad.b) * (1 - v / max);
   const every = opts.every ?? Math.max(1, Math.ceil(bars.length / 12));
-  let svg = '';
-  for (let i = 0; i <= ticks; i++) {
-    const v = (max / ticks) * i;
+  // Many columns: every second axis label can be dropped on narrow screens, where the chart shrinks.
+  const dense = every === 1 && bars.length > 16;
+  let svg = '<defs><pattern id="col-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="hatch-bg" width="6" height="6"/><line class="hatch" x1="0" y1="0" x2="0" y2="6"/></pattern></defs>';
+  for (let v = 0; v <= max; v += step) {
+    const i = v;
     svg += `<line class="grid${i === 0 ? ' base' : ''}" x1="${pad.l}" x2="${W - pad.r}" y1="${y(v)}" y2="${y(v)}"/>`;
-    svg += `<text class="tick" x="${pad.l - 6}" y="${y(v) + 4}" text-anchor="end">${fmt(Math.round(v))}</text>`;
+    svg += `<text class="tick" x="${pad.l - 6}" y="${y(v) + 4}" text-anchor="end">${fmt(v)}</text>`;
   }
   bars.forEach((b, i) => {
     const x = pad.l + band * i + (band - bw) / 2;
@@ -87,12 +96,12 @@ export function columns(bars: Bar[], opts: { height?: number; every?: number; hi
     svg += `<g ${attrs}><rect class="hit" x="${pad.l + band * i}" y="${pad.t}" width="${band}" height="${H - pad.t - pad.b}"/>`;
     const hi = i === opts.highlight;
     if (h > 0) {
-      svg += `<path class="col${hi ? ' hi' : ''}" d="M${x},${y(0)} V${top + r} Q${x},${top} ${x + r},${top} H${x + bw - r} Q${x + bw},${top} ${x + bw},${top + r} V${y(0)} Z"/>`;
+      svg += `<path class="col${hi ? ' hi' : ''}${b.partial ? ' partial' : ''}" d="M${x},${y(0)} V${top + r} Q${x},${top} ${x + r},${top} H${x + bw - r} Q${x + bw},${top} ${x + bw},${top + r} V${y(0)} Z"/>`;
     }
     svg += '</g>';
     if (hi) svg += `<text class="hi-label" x="${x + bw / 2}" y="${top - 6}" text-anchor="middle" aria-hidden="true">${fmt(b.value)}</text>`;
     if (i % every === 0) {
-      svg += `<text class="tick" x="${x + bw / 2}" y="${H - 8}" text-anchor="middle">${escAttr(b.label)}</text>`;
+      svg += `<text class="tick${dense && i % 2 === 1 ? ' alt' : ''}" x="${x + bw / 2}" y="${H - 8}" text-anchor="middle">${escAttr(b.label)}</text>`;
     }
   });
   return html`<div class="columns-wrap"><svg class="columns" viewBox="0 0 ${W} ${H}" role="group">${raw(svg)}</svg></div>`;
@@ -132,6 +141,29 @@ export function heatmap(m: Matrix, opts: { legend: string; diagonal?: boolean } 
     })}</tr>`)}</tbody>
   </table></div>
   ${opts.legend ? html`<div class="ramp-legend" aria-hidden="true"><span>${opts.legend}</span><span>${pct(0)}</span>${RAMP.map((c) => html`<i style="background:${c}"></i>`)}<span>${pct(1)}</span></div>` : ''}`;
+}
+
+export interface Pair {
+  label: string;
+  href?: string;
+  a: number;
+  b: number;
+  tip: string;
+}
+
+/** Two values per row on one scale, e.g. who issues and who asks for a credential. */
+export function pairedBars(rows: Pair[], legend: { a: string; b: string }): Html {
+  if (rows.length === 0) return html`<p class="empty">${L('Nothing to show.', 'Keine Daten.')}</p>`;
+  const max = Math.max(1, ...rows.flatMap((r) => [r.a, r.b]));
+  const bar = (v: number, cls: string) =>
+    html`<span class="pair-line"><span class="hbar-track"><span class="hbar-bar ${cls}${v === 0 ? ' zero' : ''}" style="--w:${((v / max) * 100).toFixed(2)}%"></span></span><span class="hbar-value">${fmt(v)}</span></span>`;
+  return html`<ul class="legend pair-legend" aria-hidden="true"><li style="--c:var(--tone-issue)">${legend.a}</li><li style="--c:var(--accent)">${legend.b}</li></ul>
+  <ul class="hbar pairs">${rows.map((r) => {
+    const inner = html`<span class="hbar-label" title="${r.label}">${r.label}</span><span class="pair-bars">${bar(r.a, 'pair-a')}${bar(r.b, 'pair-b')}</span>`;
+    return r.href
+      ? html`<li><a class="hbar-row pair-row" href="${r.href}" data-tip="${r.tip}" aria-label="${r.tip}">${inner}</a></li>`
+      : html`<li><div class="hbar-row pair-row" tabindex="0" data-tip="${r.tip}" aria-label="${r.tip}">${inner}</div></li>`;
+  })}</ul>`;
 }
 
 export interface SplitPart {
