@@ -11,13 +11,12 @@ export function linksPage(a: Analytics, familyParam?: string): Html {
   const both = (x: string, y: string) => a.partiesWith([x, y], 'claim').size;
 
   // Intended uses that name more than one credential, by the set they name.
-  const combos = new Map<string, { families: string[]; uses: number; parties: Set<string> }>();
+  const combos = new Map<string, { id: string; families: string[]; uses: number; parties: Set<string> }>();
   for (const u of a.uses) {
     if (u.families.size < 2) continue;
-    const ids = [...u.families].sort();
-    const id = ids.join(' ');
+    const id = a.comboOf(u);
     let c = combos.get(id);
-    if (!c) combos.set(id, (c = { families: ids, uses: 0, parties: new Set() }));
+    if (!c) combos.set(id, (c = { id, families: [...u.families].sort(), uses: 0, parties: new Set() }));
     c.uses++;
     c.parties.add(u.rp.id);
   }
@@ -34,6 +33,9 @@ export function linksPage(a: Analytics, familyParam?: string): Html {
     }
   }
   pairs.sort((p, q) => q.n - p.n);
+
+  // A number of parties that opens the search listing them.
+  const numberLink = (n: number, params: Record<string, string>) => html`<a class="num-link" href="${route('search', params)}">${fmt(n)}</a>`;
 
   return html`
     ${pageHeader(
@@ -54,7 +56,7 @@ export function linksPage(a: Analytics, familyParam?: string): Html {
             head: [L('Credentials', 'Nachweise'), L('Parties', 'Beteiligte'), L('Intended uses', 'Beabsichtigte Verwendungen')],
             rows: comboRows.map((c) => [
               html`${c.families.map((f, i) => html`${i ? ' + ' : ''}<a href="${familyHref(f)}">${a.familyLabel(f)}</a>`)}`,
-              c.parties.size,
+              numberLink(c.parties.size, { combo: c.id }),
               c.uses,
             ]),
           })
@@ -72,6 +74,7 @@ export function linksPage(a: Analytics, familyParam?: string): Html {
             {
               rows: claims.map((c) => ({ label: `${a.claimLabel(c.key)} (${fmt(c.rps.size)})`, href: claimHref(c.key) })),
               cols: claims.map((c) => ({ label: a.claimLabel(c.key), href: claimHref(c.key) })),
+              href: (r, c) => route('search', { field: claims[r]!.key, with: claims[c]!.key }),
               share: (r, c) => both(claims[r]!.key, claims[c]!.key) / claims[r]!.rps.size,
               tip: (r, c) => {
                 const n = both(claims[r]!.key, claims[c]!.key);
@@ -98,7 +101,7 @@ export function linksPage(a: Analytics, familyParam?: string): Html {
         rows: pairs.slice(0, 20).map((p) => [
           html`<a href="${claimHref(p.x)}">${claimName(a, p.x)}</a>`,
           html`<a href="${claimHref(p.y)}">${claimName(a, p.y)}</a>`,
-          p.n,
+          numberLink(p.n, { field: p.x, with: p.y }),
           pct(p.n / p.ofX),
           pct(p.n / p.ofY),
         ]),

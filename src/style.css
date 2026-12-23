@@ -1120,6 +1120,13 @@ a.graph-node:hover text,
   background: transparent;
 }
 
+.heatmap .cell a {
+  display: block;
+  height: 18px;
+  border-radius: inherit;
+}
+
+.heatmap .cell a:hover,
 .heatmap .cell[tabindex='0']:hover {
   outline: 2px solid var(--text);
   outline-offset: 0;
@@ -1183,7 +1190,8 @@ table {
   background: var(--hover);
 }
 
-td.num {
+td.num,
+td:has(> .num-link) {
   text-align: right;
   font-family: var(--mono);
   font-size: 0.84rem;

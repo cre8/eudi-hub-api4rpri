@@ -41,10 +41,11 @@ export function certKindLabel(kind: string): string {
 }
 
 /** Fields as chips with plain names, related fields next to each other; the registered path is the tooltip. */
-export function claimChips(a: Analytics, keys: Iterable<string>, highlight?: string): Html {
+export function claimChips(a: Analytics, keys: Iterable<string>, highlight?: string | (string | undefined)[]): Html {
+  const marked = new Set([highlight].flat());
   const sorted = byGroup(new Set(keys));
   return html`<ul class="chips">${sorted.map((k, i) => {
-    const on = k === highlight || childrenOf(k)?.includes(highlight ?? '');
+    const on = marked.has(k) || childrenOf(k)?.some((c) => marked.has(c));
     const gap = i > 0 && fieldGroup(k) !== fieldGroup(sorted[i - 1]!);
     return html`<li${gap ? html` class="chip-gap"` : ''}><a class="chip${on ? ' chip-on' : ''}" href="${claimHref(k)}" title="${a.claimPath(k)}">${a.claimLabel(k)}</a></li>`;
   })}</ul>`;
@@ -63,7 +64,7 @@ const FORMAT_LABELS: Record<string, string> = { 'dc+sd-jwt': 'SD-JWT VC', mso_md
 export const formatLabel = (f: string) => FORMAT_LABELS[f] ?? f;
 
 /** One intended use: purpose, categories, and the credentials with their fields. */
-export function useCard(a: Analytics, rp: RelyingParty, use: IntendedUse, opts: { showRp?: boolean; highlight?: string } = {}): Html {
+export function useCard(a: Analytics, rp: RelyingParty, use: IntendedUse, opts: { showRp?: boolean; highlight?: string | (string | undefined)[] } = {}): Html {
   const purpose = pick(use.purpose);
   return html`<article class="use">
     <header>

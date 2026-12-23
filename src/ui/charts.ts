@@ -126,6 +126,8 @@ export interface Matrix {
   /** Share in [0, 1] that drives the colour. */
   share: (r: number, c: number) => number;
   tip: (r: number, c: number) => string;
+  /** Where a cell with a share leads, e.g. to the parties it counts. */
+  href?: (r: number, c: number) => string;
 }
 
 /** A heatmap as a table, so it stays readable to screen readers. Cell colour = share. */
@@ -137,6 +139,7 @@ export function heatmap(m: Matrix, opts: { legend: string; diagonal?: boolean } 
       const share = m.share(ri, ci);
       const color = rampColor(share);
       const tip = m.tip(ri, ci);
+      if (color && m.href) return html`<td class="cell" style="--c:${color}"><a href="${m.href(ri, ci)}" data-tip="${tip}" aria-label="${tip}"></a></td>`;
       return html`<td class="cell" tabindex="${color ? 0 : -1}" data-tip="${tip}" aria-label="${tip}"${raw(color ? ` style="--c:${color}"` : '')}></td>`;
     })}</tr>`)}</tbody>
   </table></div>

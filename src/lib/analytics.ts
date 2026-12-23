@@ -110,7 +110,17 @@ export class Analytics {
 
   /** Uses that reach the field; for a whole-object key such as `pid|address`, the uses that registered it as such. */
   usesOfClaim(key: string): UseRef[] {
-    return this.uses.filter((u) => (childrenOf(key) ? u.registered : u.claims).has(key));
+    return this.uses.filter((u) => this.reaches(u, key));
+  }
+
+  /** Whether an intended use asks for the field, directly or with the whole entry that holds it. */
+  reaches(u: UseRef, key: string): boolean {
+    return (childrenOf(key) ? u.registered : u.claims).has(key);
+  }
+
+  /** The set of credentials an intended use names, as one key. */
+  comboOf(u: UseRef): string {
+    return [...u.families].sort().join(' ');
   }
 
   /** Per field of a family: in how many intended uses and by how many parties it is requested. */

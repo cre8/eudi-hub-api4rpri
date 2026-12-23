@@ -67,9 +67,13 @@ export interface SearchParams {
   finding?: string;
   /** A field (family|path) the party asks for in an intended use, counted as on the field's page: a whole entry reaches its sub-fields. */
   field?: string;
+  /** A second field, asked for in the same intended use as `field`. */
+  with?: string;
+  /** The exact set of credentials one intended use names, as Analytics.comboOf writes it. */
+  combo?: string;
 }
 
-/** An intended use meets the filters that are about one use: "Asks for" and "Purpose". "Field" is checked with them where it is set. */
+/** An intended use meets the filters that are about one use: "Asks for" and "Purpose". The fields and the combination are checked with them where they are set. */
 function useMatches(u: RelyingParty['uses'][number], p: SearchParams): boolean {
   return (!p.asks || u.credentials.some((c) => c.family === p.asks)) && (!p.category || u.categories.includes(p.category));
 }
@@ -92,7 +96,7 @@ function matchesFilters(rp: RelyingParty, p: SearchParams): boolean {
 }
 
 /** The less common filters, behind the "More filters" toggle. */
-const MORE_FILTERS = ['family', 'authority', 'changed', 'finding', 'field'] as const satisfies readonly (keyof SearchParams)[];
+const MORE_FILTERS = ['family', 'authority', 'changed', 'finding', 'field', 'with', 'combo'] as const satisfies readonly (keyof SearchParams)[];
 
 function select(name: keyof SearchParams, label: string, value: string | undefined, options: [string, string][]): Html {
   return html`<label class="filter"><span>${label}</span><select name="${name}">
@@ -106,7 +110,12 @@ export function searchPage(a: Analytics, p: SearchParams): Html {
   const ids = q ? indexFor(a).search(q).map((r) => r.id as string) : a.rps.map((r) => r.id);
   const changed = p.changed ? partiesChangedIn(a, p.changed) : undefined;
   const finding = p.finding ? partiesWithFinding(a, p.finding) : undefined;
-  const fieldUses = p.field ? new Set(a.usesOfClaim(p.field).map((u) => u.use)) : undefined;
+  // The intended uses that ask for the given fields and combination, all in one use.
+  const fields = [p.field, p.with].filter((k): k is string => Boolean(k));
+  const requestUses =
+    fields.length || p.combo
+      ? new Set(a.uses.filter((u) => fields.every((k) => a.reaches(u, k)) && (!p.combo || a.comboOf(u) === p.combo)).map((u) => u.use))
+      : undefined;
   const results = ids
     .map((id) => a.rp(id)!)
     .filter(
@@ -114,7 +123,7 @@ export function searchPage(a: Analytics, p: SearchParams): Html {
         matchesFilters(rp, p) &&
         (!changed || changed.has(rp.id)) &&
         (!finding || finding.has(rp.id)) &&
-        (!fieldUses || rp.uses.some((u) => fieldUses.has(u) && useMatches(u, p))),
+        (!requestUses || rp.uses.some((u) => requestUses.has(u) && useMatches(u, p))),
     );
   const authorities = [...new Set(a.rps.map((r) => r.authority?.name).filter((n): n is string => Boolean(n)))].sort();
   const families = a.familiesByDemand();
@@ -155,11 +164,13 @@ export function searchPage(a: Analytics, p: SearchParams): Html {
           ${select('changed', L('Changed in', 'Geändert im'), p.changed, eventMonths(a).map((ym) => [ym, monthName(ym)]))}
           ${select('finding', L('Data quality', 'Datenqualität'), p.finding, findingRules(a))}
           ${select('field', L('Asks for the field', 'Fragt das Feld an'), p.field, fieldOptions(a, p.field))}
+          ${select('with', L('Together with the field', 'Zusammen mit dem Feld'), p.with, fieldOptions(a, p.with))}
+          ${select('combo', L('Credentials in one intended use', 'Nachweise in einer Verwendung'), p.combo, comboOptions(a))}
         </div>
       </details>
     </form>
     <p class="result-count" role="status">${plural(results.length, L('relying party', 'vertrauender Beteiligter'), L('relying parties', 'vertrauende Beteiligte'))}</p>
-    <div class="results">${results.map((rp) => resultCard(a, rp, p, q, fieldUses))}</div>`;
+    <div class="results">${results.map((rp) => resultCard(a, rp, p, q, requestUses))}</div>`;
 }
 
 /** Every field some intended use asks for, whole entries included, as "Credential: field". */
@@ -177,14 +188,20 @@ function fieldOptions(a: Analytics, current?: string): [string, string][] {
   return [...keys].map((k): [string, string] => [k, `${a.familyLabel(a.claimFamily(k))}: ${a.claimLabel(k)}`]);
 }
 
-function resultCard(a: Analytics, rp: RelyingParty, p: SearchParams, q: string, fieldUses?: Set<RelyingParty['uses'][number]>): Html {
+/** The sets of two or more credentials that some intended use names together. */
+function comboOptions(a: Analytics): [string, string][] {
+  const combos = new Map(a.uses.filter((u) => u.families.size > 1).map((u) => [a.comboOf(u), [...u.families].sort()]));
+  return [...combos].map(([id, ids]): [string, string] => [id, ids.map((f) => a.familyLabel(f)).join(' + ')]);
+}
+
+function resultCard(a: Analytics, rp: RelyingParty, p: SearchParams, q: string, requestUses?: Set<RelyingParty['uses'][number]>): Html {
   const terms = q.toLowerCase().split(/\s+/).filter((t) => t.length > 1);
   const uses = rp.uses.filter(
     (u) =>
       (!p.family || u.credentials.some((c) => c.family === p.family)) &&
       (!p.asks || u.credentials.some((c) => c.family === p.asks)) &&
       (!p.category || u.categories.includes(p.category)) &&
-      (!fieldUses || fieldUses.has(u)),
+      (!requestUses || requestUses.has(u)),
   );
   const shown = terms.length
     ? uses.filter((u) => {
@@ -211,7 +228,7 @@ function resultCard(a: Analytics, rp: RelyingParty, p: SearchParams, q: string, 
       ${pick(rp.description) ? html`<p class="muted">${truncate(pick(rp.description), 220)}</p>` : ''}
     </header>
     ${groups.slice(0, 3).map(
-      (g) => html`<div>${useCard(a, rp, g[0]!, { highlight: p.field })}${
+      (g) => html`<div>${useCard(a, rp, g[0]!, { highlight: [p.field, p.with] })}${
         g.length > 1
           ? html`<p class="muted small same-request">${L(
               `Registered ${g.length} times with the same credentials and fields. Other purposes:`,
