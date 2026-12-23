@@ -6,8 +6,17 @@ function useLabel(rp: RelyingParty, useId: string): string {
   return purpose ? `"${purpose.length > 90 ? `${purpose.slice(0, 87)}…` : purpose}"` : useId;
 }
 
-/** Events the register itself dates: registrations and revocations. */
-export function registerEvents(rps: RelyingParty[]): RegisterEvent[] {
+/**
+ * Whether a revocation is in effect at the given time. The register also gives revocation
+ * dates that lie ahead of its sync time, for certificates it still lists as valid.
+ */
+export const revokedBy = (c: { revokedAt: string | null }, at: string): boolean => !!c.revokedAt && c.revokedAt <= at;
+
+/**
+ * Events the register itself dates: registrations and revocations. A revocation dated
+ * after `syncedAt`, the time of the register's state, is scheduled and not yet done.
+ */
+export function registerEvents(rps: RelyingParty[], syncedAt: string): RegisterEvent[] {
   const events: RegisterEvent[] = [];
   for (const rp of rps) {
     const base = { source: 'register' as const, rpId: rp.id, rpName: rp.name };
@@ -28,7 +37,7 @@ export function registerEvents(rps: RelyingParty[]): RegisterEvent[] {
         events.push({
           ...base,
           at: c.revokedAt,
-          kind: 'certificate-revoked',
+          kind: revokedBy(c, syncedAt) ? 'certificate-revoked' : 'certificate-revocation-scheduled',
           detail: `${c.kind}${c.reason ? ` (${c.reason})` : ''}`,
         });
       }

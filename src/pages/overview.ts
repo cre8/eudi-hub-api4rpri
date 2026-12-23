@@ -156,7 +156,7 @@ export function overviewPage(a: Analytics): Html {
     )}
     <section class="card">
       <h2>${L('Latest activity', 'Letzte Aktivitäten')}</h2>
-      ${eventList(a, a.register.events.slice(0, 12))}
+      ${eventList(a, a.register.events.filter((e) => e.at <= a.register.syncedAt).slice(0, 12))}
       <p class="more-link"><a href="${route('changes')}">${L(`All ${fmt(a.register.events.length)} changes`, `Alle ${fmt(a.register.events.length)} Änderungen`)} →</a></p>
     </section>`;
 }

@@ -26,7 +26,7 @@ for (const f of files) {
 const latest = snapshots.at(-1)!;
 
 const changes = snapshots.slice(1).flatMap((s, i) => snapshotChanges(snapshots[i]!.rps, s.rps, s.syncedAt));
-const events = [...registerEvents(latest.rps), ...changes].sort((a, b) => b.at.localeCompare(a.at));
+const events = [...registerEvents(latest.rps, latest.syncedAt), ...changes].sort((a, b) => b.at.localeCompare(a.at));
 
 // Types without a family become families of their own, so the viewer has one list to read.
 const families: Family[] = FAMILIES.map((f) => ({ ...f }));

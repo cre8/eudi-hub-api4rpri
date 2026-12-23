@@ -180,7 +180,9 @@ export type EventKind =
   | 'use-status'
   | 'attestation-registered'
   | 'attestation-removed'
-  | 'certificate-revoked';
+  | 'certificate-revoked'
+  /** The register gives a revocation date after its own sync time: announced, not yet in effect. */
+  | 'certificate-revocation-scheduled';
 
 export interface RegisterEvent {
   /** ISO timestamp, or the snapshot date for changes only a snapshot comparison can see. */

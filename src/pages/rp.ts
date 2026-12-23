@@ -1,4 +1,5 @@
 import { type Analytics, rolesOf } from '../lib/analytics.ts';
+import { revokedBy } from '../lib/history.ts';
 import { dataTable } from '../ui/charts.ts';
 import { type Html, L, date, extLink, fmt, html, pick, plural, preferredLang, route } from '../ui/dom.ts';
 import { certKindLabel, familyHref, formatLabel, notFound, pageHeader, roleLabel, statusLabel, useCard } from '../ui/parts.ts';
@@ -11,7 +12,9 @@ export function rpPage(a: Analytics, id: string): Html {
   const certs = [...rp.certificates].sort((x, y) => y.validFrom.localeCompare(x.validFrom));
   const certForUse = new Map(rp.certificates.filter((c) => c.intendedUseId).map((c) => [c.intendedUseId!, c]));
   const valid = certs.filter((c) => c.status === 'valid').length;
-  const revoked = certs.filter((c) => c.revokedAt).length;
+  const { syncedAt } = a.register;
+  const revoked = certs.filter((c) => revokedBy(c, syncedAt)).length;
+  const scheduled = certs.filter((c) => c.revokedAt && !revokedBy(c, syncedAt)).length;
   // The role and sector badges open the parties that share them; the search's role filter has a value for each exact role.
   const role = rolesOf(rp);
   const roleParam = { verifier: 'verifier-only', issuer: 'issuer-only', both: 'both', none: 'none' }[role];
@@ -72,6 +75,8 @@ export function rpPage(a: Analytics, id: string): Html {
               const cert = certForUse.get(u.id);
               const note = !cert
                 ? ''
+                : cert.revokedAt && !revokedBy(cert, syncedAt)
+                  ? L(`Registration certificate ${statusLabel(cert.status)}, revocation scheduled for ${date(cert.revokedAt)}`, `Registrierungszertifikat ${statusLabel(cert.status)}, Widerruf für den ${date(cert.revokedAt)} angekündigt`)
                 : cert.revokedAt
                   ? L(`Registration certificate revoked on ${date(cert.revokedAt)}`, `Registrierungszertifikat am ${date(cert.revokedAt)} widerrufen`)
                   : L(`Registration certificate ${statusLabel(cert.status)}, valid until ${date(cert.validUntil)}`, `Registrierungszertifikat ${statusLabel(cert.status)}, gültig bis ${date(cert.validUntil)}`);
@@ -94,7 +99,7 @@ export function rpPage(a: Analytics, id: string): Html {
     </section>
     <section class="card">
       <h2>${L('Certificates', 'Zertifikate')} <span class="count">${certs.length}</span></h2>
-      <p class="muted">${L(`${fmt(valid)} valid, ${fmt(revoked)} revoked.`, `${fmt(valid)} gültig, ${fmt(revoked)} widerrufen.`)}</p>
+      <p class="muted">${L(`${fmt(valid)} valid, ${fmt(revoked)} revoked${scheduled ? `, ${fmt(scheduled)} with a revocation scheduled` : ''}.`, `${fmt(valid)} gültig, ${fmt(revoked)} widerrufen${scheduled ? `, ${fmt(scheduled)} mit angekündigtem Widerruf` : ''}.`)}</p>
       ${certs.length
         ? dataTable({
             head: [L('Kind', 'Art'), L('Status', 'Status'), L('Valid from', 'Gültig ab'), L('Valid until', 'Gültig bis'), L('Revoked', 'Widerrufen'), L('Reason', 'Grund')],
@@ -103,7 +108,7 @@ export function rpPage(a: Analytics, id: string): Html {
               statusLabel(c.status),
               date(c.validFrom),
               date(c.validUntil),
-              c.revokedAt ? date(c.revokedAt) : '–',
+              !c.revokedAt ? '–' : revokedBy(c, syncedAt) ? date(c.revokedAt) : L(`${date(c.revokedAt)} (scheduled)`, `${date(c.revokedAt)} (angekündigt)`),
               c.reason ?? '–',
             ]),
           })

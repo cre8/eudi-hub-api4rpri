@@ -14,6 +14,7 @@ const EVENT_LABELS: Record<EventKind, [string, string]> = {
   'attestation-registered': ['Provided attestation registered', 'Ausgestellter Nachweis registriert'],
   'attestation-removed': ['Provided attestation removed', 'Ausgestellter Nachweis entfernt'],
   'certificate-revoked': ['Certificate revoked', 'Zertifikat widerrufen'],
+  'certificate-revocation-scheduled': ['Certificate revocation scheduled', 'Widerruf des Zertifikats angekündigt'],
 };
 
 export const eventLabel = (kind: EventKind) => L(...EVENT_LABELS[kind]);
@@ -24,7 +25,7 @@ function detail(a: Analytics, e: RegisterEvent): string {
     const use = a.rp(e.rpId)?.uses.find((u) => u.id === e.useId);
     if (use) return `"${truncate(pick(use.purpose), 90)}"`;
   }
-  if (e.kind === 'certificate-revoked') return e.detail.replace(/^(\w+_certificate)/, (k) => certKindLabel(k));
+  if (e.kind.startsWith('certificate-')) return e.detail.replace(/^(\w+_certificate)/, (k) => certKindLabel(k));
   return e.detail;
 }
 
@@ -40,13 +41,14 @@ const TOPICS: Record<Topic, [string, string]> = {
 /** What an event is about, for its colour, tag and the topic filter. */
 function eventGroup(kind: EventKind): { topic: Topic; tone: string; tag: string } {
   const topic: Topic =
-    kind === 'certificate-revoked' ? 'certificate'
+    kind.startsWith('certificate-') ? 'certificate'
     : kind.endsWith('-removed') ? 'removed'
     : kind.startsWith('use-') ? 'use'
     : kind.startsWith('attestation-') ? 'attestation'
     : 'party';
   const tone =
-    topic === 'certificate' || topic === 'removed' ? 'var(--tone-gone)'
+    kind === 'certificate-revocation-scheduled' ? 'var(--tone-neutral)'
+    : topic === 'certificate' || topic === 'removed' ? 'var(--tone-gone)'
     : topic === 'use' ? (kind === 'use-registered' ? 'var(--tone-new)' : 'var(--tone-neutral)')
     : topic === 'attestation' ? 'var(--tone-issue)'
     : kind === 'rp-status' ? 'var(--tone-neutral)' : 'var(--tone-party)';
@@ -125,8 +127,8 @@ export function changesPage(a: Analytics, p: ChangesParams = {}): Html {
     ${pageHeader(
       L('Changes', 'Änderungen'),
       LH(
-        html`Dates the register gives (registrations, revocations) and changes found by comparing nightly crawls (removals, status changes, new parties). Crawl history starts ${date(snapshots[0])}, ${plural(n, 'snapshot', 'snapshots')} so far.`,
-        html`Daten, die das Register selbst nennt (Registrierungen, Widerrufe), und Änderungen aus dem Vergleich der nächtlichen Abrufe (Entfernungen, Statuswechsel, neue Beteiligte). Die Abrufhistorie beginnt am ${date(snapshots[0])}, bisher ${plural(n, 'Abruf', 'Abrufe')}.`,
+        html`Dates the register gives (registrations, revocations, also ones it announces for a later day) and changes found by comparing nightly crawls (removals, status changes, new parties). Crawl history starts ${date(snapshots[0])}, ${plural(n, 'snapshot', 'snapshots')} so far.`,
+        html`Daten, die das Register selbst nennt (Registrierungen, Widerrufe, auch für einen späteren Tag angekündigte), und Änderungen aus dem Vergleich der nächtlichen Abrufe (Entfernungen, Statuswechsel, neue Beteiligte). Die Abrufhistorie beginnt am ${date(snapshots[0])}, bisher ${plural(n, 'Abruf', 'Abrufe')}.`,
       ),
     )}
     <form class="inline-form" data-nav="changes">

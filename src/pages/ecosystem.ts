@@ -1,4 +1,5 @@
 import { type Analytics, rolesOf } from '../lib/analytics.ts';
+import { revokedBy } from '../lib/history.ts';
 import { ecosystemGraph } from '../lib/graph.ts';
 import { columns, dataTable, figure, hbar, pairedBars, statTiles } from '../ui/charts.ts';
 import { type Html, L, LH, date, fmt, html, locale, pct, plural, route } from '../ui/dom.ts';
@@ -41,7 +42,7 @@ export function ecosystemPage(a: Analytics): Html {
 
   const certs = a.rps.flatMap((rp) => rp.certificates.map((c) => ({ rp, c })));
   const valid = certs.filter(({ c }) => c.status === 'valid');
-  const revoked = certs.filter(({ c }) => c.revokedAt);
+  const revoked = certs.filter(({ c }) => revokedBy(c, a.register.syncedAt));
   const soon = new Date(new Date(a.register.syncedAt).getTime() + 90 * 864e5).toISOString();
   const expiring = valid.filter(({ c }) => c.validUntil <= soon).sort((x, y) => x.c.validUntil.localeCompare(y.c.validUntil));
   const reasons = new Map<string, number>();
@@ -63,7 +64,7 @@ export function ecosystemPage(a: Analytics): Html {
 
   const certTile = (kind: string) => {
     const list = certs.filter(({ c }) => c.kind === kind);
-    const gone = list.filter(({ c }) => c.revokedAt).length;
+    const gone = list.filter(({ c }) => revokedBy(c, a.register.syncedAt)).length;
     return {
       label: L(`${certKindLabel(kind)}s, valid`, `${certKindLabel(kind)}e, gültig`),
       value: list.filter(({ c }) => c.status === 'valid').length,
