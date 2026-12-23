@@ -4,7 +4,8 @@ import { byGroup, childrenOf, fieldGroup, hasFieldLabel } from '../lib/fields.ts
 import type { IntendedUse, RelyingParty } from '../lib/types.ts';
 import { type Html, L, date, extLink, html, pick, preferredLang, route } from './dom.ts';
 
-export const rpHref = (id: string) => route(`rp/${encodeURIComponent(id)}`);
+/** An organisation's page; a field is marked there in the intended uses that ask for it. */
+export const rpHref = (id: string, field?: string) => route(`rp/${encodeURIComponent(id)}`, { field });
 export const familyHref = (id: string) => route(`credential/${encodeURIComponent(id)}`);
 export const claimHref = (key: string) => route(`field/${encodeURIComponent(key)}`);
 

@@ -52,7 +52,7 @@ function page(a: Analytics): { html: Html; section: string; title: string } {
     case 'search':
       return { html: searchPage(a, params), section, title: L('Search', 'Suche') };
     case 'rp':
-      return { html: rpPage(a, id), section: 'search', title: a.rp(id)?.name ?? L('Not found', 'Nicht gefunden') };
+      return { html: rpPage(a, id, params.field), section: 'search', title: a.rp(id)?.name ?? L('Not found', 'Nicht gefunden') };
     case 'credentials':
       return { html: credentialsPage(a), section, title: L('Credentials', 'Nachweise') };
     case 'credential':

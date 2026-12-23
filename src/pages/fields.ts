@@ -60,12 +60,13 @@ export function fieldsPage(a: Analytics, familyParam?: string): Html {
   const askers = partiesOf(uses).size;
 
   // Rows of parties, each cell the share of the row's parties that ask for the field.
-  const shareRows = (groups: { label: string; href?: string; uses: UseRef[] }[]) => {
+  const shareRows = (groups: { label: string; filter: Record<string, string>; uses: UseRef[] }[]) => {
     const rows = groups.map((g) => ({ ...g, parties: partiesOf(g.uses) })).filter((g) => g.parties.size > 0);
     const count = (r: number, c: number) => a.partiesWith([topClaims[c]!.key], 'claim', rows[r]!.uses).size;
     return {
-      rows: rows.map((g) => ({ label: `${g.label} (${fmt(g.parties.size)})`, href: g.href })),
+      rows: rows.map((g) => ({ label: `${g.label} (${fmt(g.parties.size)})`, href: route('search', { ...g.filter, asks: family }) })),
       cols: topClaims.map((c) => ({ label: a.claimLabel(c.key), href: claimHref(c.key) })),
+      href: (r: number, c: number) => route('search', { ...rows[r]!.filter, field: topClaims[c]!.key }),
       share: (r: number, c: number) => count(r, c) / rows[r]!.parties.size,
       tip: (r: number, c: number) => {
         const n = count(r, c);
@@ -79,11 +80,11 @@ export function fieldsPage(a: Analytics, familyParam?: string): Html {
     };
   };
   const purposes = [...CATEGORIES, OTHER_CATEGORY]
-    .map((c) => ({ label: catLabel(c.id), href: route('search', { category: c.id, asks: family }), uses: uses.filter((u) => u.use.categories.includes(c.id)) }))
+    .map((c) => ({ label: catLabel(c.id), filter: { category: c.id }, uses: uses.filter((u) => u.use.categories.includes(c.id)) }))
     .sort((x, y) => partiesOf(y.uses).size - partiesOf(x.uses).size);
   const sectors = [
-    { label: L('Public sector bodies', 'Öffentliche Stellen'), href: route('search', { sector: 'public', asks: family }), uses: uses.filter((u) => u.rp.isPublic) },
-    { label: L('Private', 'Privat'), href: route('search', { sector: 'private', asks: family }), uses: uses.filter((u) => !u.rp.isPublic) },
+    { label: L('Public sector bodies', 'Öffentliche Stellen'), filter: { sector: 'public' }, uses: uses.filter((u) => u.rp.isPublic) },
+    { label: L('Private', 'Privat'), filter: { sector: 'private' }, uses: uses.filter((u) => !u.rp.isPublic) },
   ];
   const shareLegend = L('Share of the row', 'Anteil der Zeile');
   const wholes = Object.entries(CLAIM_PARENTS[family] ?? {});
@@ -151,6 +152,7 @@ export function fieldsPage(a: Analytics, familyParam?: string): Html {
             {
               rows: rps.map(({ rp }) => ({ label: truncate(rp.name, 34), href: rpHref(rp.id) })),
               cols: topClaims.map((c) => ({ label: a.claimLabel(c.key), href: claimHref(c.key) })),
+              href: (r, c) => rpHref(rps[r]!.rp.id, topClaims[c]!.key),
               share: (r, c) => (rps[r]!.keys.has(topClaims[c]!.key) ? 0.6 : 0),
               tip: (r, c) => {
                 const asks = rps[r]!.keys.has(topClaims[c]!.key);

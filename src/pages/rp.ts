@@ -4,7 +4,8 @@ import { dataTable } from '../ui/charts.ts';
 import { type Html, L, date, extLink, fmt, html, pick, plural, preferredLang, route } from '../ui/dom.ts';
 import { certKindLabel, familyHref, formatLabel, notFound, pageHeader, roleLabel, statusLabel, useCard } from '../ui/parts.ts';
 
-export function rpPage(a: Analytics, id: string): Html {
+/** With a field, the page marks it in the intended uses that ask for it. */
+export function rpPage(a: Analytics, id: string, field?: string): Html {
   const rp = a.rp(id);
   if (!rp) return notFound(L('This relying party', 'Dieser vertrauende Beteiligte'));
   const other = preferredLang() === 'de' ? rp.description.en : rp.description.de;
@@ -80,7 +81,7 @@ export function rpPage(a: Analytics, id: string): Html {
                 : cert.revokedAt
                   ? L(`Registration certificate revoked on ${date(cert.revokedAt)}`, `Registrierungszertifikat am ${date(cert.revokedAt)} widerrufen`)
                   : L(`Registration certificate ${statusLabel(cert.status)}, valid until ${date(cert.validUntil)}`, `Registrierungszertifikat ${statusLabel(cert.status)}, gültig bis ${date(cert.validUntil)}`);
-              return html`<div>${useCard(a, rp, u)}${note ? html`<p class="muted small">${note}</p>` : ''}</div>`;
+              return html`<div>${useCard(a, rp, u, { highlight: field })}${note ? html`<p class="muted small">${note}</p>` : ''}</div>`;
             })}</div>`}
     </section>
     <section class="card">
