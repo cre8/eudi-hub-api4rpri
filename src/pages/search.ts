@@ -1,6 +1,7 @@
 import MiniSearch from 'minisearch';
 import { type Analytics, rolesOf } from '../lib/analytics.ts';
 import { CATEGORIES, OTHER_CATEGORY } from '../lib/categories.ts';
+import { CLAIM_PARENTS } from '../lib/fields.ts';
 import type { RelyingParty } from '../lib/types.ts';
 import { type Html, L, html, pick, plural, route, truncate } from '../ui/dom.ts';
 import { catLabel, pageHeader, roleLabel, rpHref, useCard } from '../ui/parts.ts';
@@ -64,6 +65,13 @@ export interface SearchParams {
   changed?: string;
   /** A data quality rule the party has a finding of. */
   finding?: string;
+  /** A field (family|path) the party asks for in an intended use, counted as on the field's page: a whole entry reaches its sub-fields. */
+  field?: string;
+}
+
+/** An intended use meets the filters that are about one use: "Asks for" and "Purpose". "Field" is checked with them where it is set. */
+function useMatches(u: RelyingParty['uses'][number], p: SearchParams): boolean {
+  return (!p.asks || u.credentials.some((c) => c.family === p.asks)) && (!p.category || u.categories.includes(p.category));
 }
 
 function matchesFilters(rp: RelyingParty, p: SearchParams): boolean {
@@ -79,9 +87,7 @@ function matchesFilters(rp: RelyingParty, p: SearchParams): boolean {
   if (p.family && !rp.uses.some((u) => u.credentials.some((c) => c.family === p.family)) && !rp.provides.some((x) => x.family === p.family)) return false;
   if (p.issues && !rp.provides.some((x) => x.family === p.issues)) return false;
   // "Asks for" and "Purpose" together must meet in one intended use, as the result cards show it.
-  const useMatches = (u: RelyingParty['uses'][number]) =>
-    (!p.asks || u.credentials.some((c) => c.family === p.asks)) && (!p.category || u.categories.includes(p.category));
-  if ((p.asks || p.category) && !rp.uses.some(useMatches)) return false;
+  if ((p.asks || p.category) && !rp.uses.some((u) => useMatches(u, p))) return false;
   return true;
 }
 
@@ -97,9 +103,16 @@ export function searchPage(a: Analytics, p: SearchParams): Html {
   const ids = q ? indexFor(a).search(q).map((r) => r.id as string) : a.rps.map((r) => r.id);
   const changed = p.changed ? partiesChangedIn(a, p.changed) : undefined;
   const finding = p.finding ? partiesWithFinding(a, p.finding) : undefined;
+  const fieldUses = p.field ? new Set(a.usesOfClaim(p.field).map((u) => u.use)) : undefined;
   const results = ids
     .map((id) => a.rp(id)!)
-    .filter((rp) => matchesFilters(rp, p) && (!changed || changed.has(rp.id)) && (!finding || finding.has(rp.id)));
+    .filter(
+      (rp) =>
+        matchesFilters(rp, p) &&
+        (!changed || changed.has(rp.id)) &&
+        (!finding || finding.has(rp.id)) &&
+        (!fieldUses || rp.uses.some((u) => fieldUses.has(u) && useMatches(u, p))),
+    );
   const authorities = [...new Set(a.rps.map((r) => r.authority?.name).filter((n): n is string => Boolean(n)))].sort();
   const families = a.familiesByDemand();
 
@@ -132,19 +145,36 @@ export function searchPage(a: Analytics, p: SearchParams): Html {
         ${select('authority', L('Data protection authority', 'Datenschutzaufsicht'), p.authority, authorities.map((n) => [n, n]))}
         ${select('changed', L('Changed in', 'Geändert im'), p.changed, eventMonths(a).map((ym) => [ym, monthName(ym)]))}
         ${select('finding', L('Data quality', 'Datenqualität'), p.finding, findingRules(a))}
+        ${select('field', L('Asks for the field', 'Fragt das Feld an'), p.field, fieldOptions(a, p.field))}
       </div>
     </form>
     <p class="result-count" role="status">${plural(results.length, L('relying party', 'vertrauender Beteiligter'), L('relying parties', 'vertrauende Beteiligte'))}</p>
-    <div class="results">${results.map((rp) => resultCard(a, rp, p, q))}</div>`;
+    <div class="results">${results.map((rp) => resultCard(a, rp, p, q, fieldUses))}</div>`;
 }
 
-function resultCard(a: Analytics, rp: RelyingParty, p: SearchParams, q: string): Html {
+/** Every field some intended use asks for, whole entries included, as "Credential: field". */
+function fieldOptions(a: Analytics, current?: string): [string, string][] {
+  const keys = new Set<string>();
+  for (const f of a.familiesByDemand()) {
+    if (f.requestedBy.size === 0) continue;
+    for (const s of a.claimStats(f.family.id)) keys.add(s.key);
+    for (const whole of Object.keys(CLAIM_PARENTS[f.family.id] ?? {})) {
+      const key = `${f.family.id}|${whole}`;
+      if (a.usesOfClaim(key).length) keys.add(key);
+    }
+  }
+  if (current) keys.add(current);
+  return [...keys].map((k): [string, string] => [k, `${a.familyLabel(a.claimFamily(k))}: ${a.claimLabel(k)}`]);
+}
+
+function resultCard(a: Analytics, rp: RelyingParty, p: SearchParams, q: string, fieldUses?: Set<RelyingParty['uses'][number]>): Html {
   const terms = q.toLowerCase().split(/\s+/).filter((t) => t.length > 1);
   const uses = rp.uses.filter(
     (u) =>
       (!p.family || u.credentials.some((c) => c.family === p.family)) &&
       (!p.asks || u.credentials.some((c) => c.family === p.asks)) &&
-      (!p.category || u.categories.includes(p.category)),
+      (!p.category || u.categories.includes(p.category)) &&
+      (!fieldUses || fieldUses.has(u)),
   );
   const shown = terms.length
     ? uses.filter((u) => {
@@ -171,7 +201,7 @@ function resultCard(a: Analytics, rp: RelyingParty, p: SearchParams, q: string):
       ${pick(rp.description) ? html`<p class="muted">${truncate(pick(rp.description), 220)}</p>` : ''}
     </header>
     ${groups.slice(0, 3).map(
-      (g) => html`<div>${useCard(a, rp, g[0]!)}${
+      (g) => html`<div>${useCard(a, rp, g[0]!, { highlight: p.field })}${
         g.length > 1
           ? html`<p class="muted small same-request">${L(
               `Registered ${g.length} times with the same credentials and fields. Other purposes:`,

@@ -228,6 +228,7 @@ export function fieldPage(a: Analytics, key: string): Html {
       {
         label: L('Requested by', 'Angefragt von'),
         value: rps.size,
+        href: route('search', { field: key }),
         note: L(
           `relying parties, ${pct(rps.size / familyParties)} of those asking for the ${familyLabel}`,
           `vertrauenden Beteiligten, ${pct(rps.size / familyParties)} derer, die „${familyLabel}“ anfragen`,
