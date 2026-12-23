@@ -1317,6 +1317,19 @@ td.num {
   gap: 0.5rem 1rem;
 }
 
+.more-filters {
+  margin-top: 0.75rem;
+}
+
+.more-filters summary {
+  width: fit-content;
+  font-size: 0.88rem;
+}
+
+.more-filters .filters {
+  margin-top: 0.6rem;
+}
+
 .filter {
   display: flex;
   flex-direction: column;

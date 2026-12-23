@@ -91,6 +91,9 @@ function matchesFilters(rp: RelyingParty, p: SearchParams): boolean {
   return true;
 }
 
+/** The less common filters, behind the "More filters" toggle. */
+const MORE_FILTERS = ['family', 'authority', 'changed', 'finding', 'field'] as const satisfies readonly (keyof SearchParams)[];
+
 function select(name: keyof SearchParams, label: string, value: string | undefined, options: [string, string][]): Html {
   return html`<label class="filter"><span>${label}</span><select name="${name}">
     <option value="">${L('All', 'Alle')}</option>
@@ -115,6 +118,8 @@ export function searchPage(a: Analytics, p: SearchParams): Html {
     );
   const authorities = [...new Set(a.rps.map((r) => r.authority?.name).filter((n): n is string => Boolean(n)))].sort();
   const families = a.familiesByDemand();
+  // Filters behind the toggle must not narrow the results unseen: it opens with one set and counts them.
+  const active = MORE_FILTERS.filter((k) => p[k]).length;
 
   return html`
     ${pageHeader(
@@ -138,15 +143,20 @@ export function searchPage(a: Analytics, p: SearchParams): Html {
           ['none', roleLabel('none')],
         ])}
         ${select('sector', L('Sector', 'Sektor'), p.sector, [['public', L('Public sector', 'Öffentliche Stelle')], ['private', L('Private', 'Privat')]])}
-        ${select('family', L('Credential', 'Nachweis'), p.family, families.map((f) => [f.family.id, a.familyLabel(f.family.id)]))}
         ${select('asks', L('Asks for', 'Fragt an'), p.asks, families.filter((f) => f.requestedBy.size > 0).map((f) => [f.family.id, a.familyLabel(f.family.id)]))}
         ${select('issues', L('Issues', 'Stellt aus'), p.issues, families.filter((f) => f.providedBy.size > 0).map((f) => [f.family.id, a.familyLabel(f.family.id)]))}
         ${select('category', L('Purpose', 'Zweck'), p.category, [...CATEGORIES, OTHER_CATEGORY].map((c) => [c.id, catLabel(c.id)]))}
-        ${select('authority', L('Data protection authority', 'Datenschutzaufsicht'), p.authority, authorities.map((n) => [n, n]))}
-        ${select('changed', L('Changed in', 'Geändert im'), p.changed, eventMonths(a).map((ym) => [ym, monthName(ym)]))}
-        ${select('finding', L('Data quality', 'Datenqualität'), p.finding, findingRules(a))}
-        ${select('field', L('Asks for the field', 'Fragt das Feld an'), p.field, fieldOptions(a, p.field))}
       </div>
+      <details class="more-filters"${active ? html` open` : ''}>
+        <summary>${L('More filters', 'Weitere Filter')}${active ? html` <span class="count">${L(`${active} active`, `${active} aktiv`)}</span>` : ''}</summary>
+        <div class="filters">
+          ${select('family', L('Credential', 'Nachweis'), p.family, families.map((f) => [f.family.id, a.familyLabel(f.family.id)]))}
+          ${select('authority', L('Data protection authority', 'Datenschutzaufsicht'), p.authority, authorities.map((n) => [n, n]))}
+          ${select('changed', L('Changed in', 'Geändert im'), p.changed, eventMonths(a).map((ym) => [ym, monthName(ym)]))}
+          ${select('finding', L('Data quality', 'Datenqualität'), p.finding, findingRules(a))}
+          ${select('field', L('Asks for the field', 'Fragt das Feld an'), p.field, fieldOptions(a, p.field))}
+        </div>
+      </details>
     </form>
     <p class="result-count" role="status">${plural(results.length, L('relying party', 'vertrauender Beteiligter'), L('relying parties', 'vertrauende Beteiligte'))}</p>
     <div class="results">${results.map((rp) => resultCard(a, rp, p, q, fieldUses))}</div>`;

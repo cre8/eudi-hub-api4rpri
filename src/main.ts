@@ -115,9 +115,15 @@ function render(a: Analytics): void {
   const focusName = active?.closest('#search-form') ? active.name : null;
   const caret = focusName === 'q' ? active!.selectionStart : null;
 
+  // Every change of a filter renders the page anew; the toggle stays as the visitor left it.
+  const moreFilters = () => main.querySelector<HTMLDetailsElement>('.more-filters');
+  const moreOpen = moreFilters()?.open;
+
   a.lang = preferredLang();
   const { html: content, section, title } = page(a);
   main.innerHTML = content.toString();
+  const more = moreFilters();
+  if (more && moreOpen !== undefined) more.open = moreOpen;
   document.title = `${title} · EUDI Hub Monitor`;
   renderChrome(a, section);
 
