@@ -28,10 +28,12 @@ The event log has no event for "asks for a new attestation". Its events are whol
 
 **Rule:** a relying party newly requests type T when T appears for the first time in the events of its `wrpId`. T is read from two places:
 
-| Source | Contains | `basis` in the message |
-|---|---|---|
-| Registration certificates (`credentials`) | what is certified, and what `/intended-uses` shows today | `registration_certificate` |
-| The hub's own list of intended uses (`x_source.intendedUses[].requestedCredentials`) | also the uses without a certificate (3 at present, according to the README) | `source_listing` |
+| Source | Contains |
+|---|---|
+| Registration certificates (`credentials`) | what is certified, and what `/intended-uses` shows today |
+| The hub's own list of intended uses (`x_source.intendedUses[].requestedCredentials`) | also the uses without a registration certificate |
+
+The message says with `certificate_backed` whether a registration certificate names the type too. This is decided at the end of the sync, because records come before certificates in the log.
 
 Consequences of this rule:
 
@@ -44,7 +46,17 @@ Consequences of this rule:
 
 **No false alarms from the service itself.** The first sync, and the first sync after a change of the mapping (`MAPPING_VERSION`), add events that are new to the log but not new in the register. They cause no notifications. The affected range is saved before the events are appended, so a restart does not change that.
 
-**Speed.** The hub publishes once a day and the service polls hourly. A notification therefore arrives up to about a day after the registration, and changes undone between two hub snapshots are never seen. The form and the documentation should say so.
+**Speed.** The service polls hourly. On 2026-12-23 and 24, changes arrived about every two hours, not once a day as the README says. A notification would therefore usually arrive within a few hours after the hub has the change. Changes undone between two hub snapshots are never seen.
+
+### Checked against the live register
+
+Data of 2026-12-24: 55 relying parties, 89 intended uses, 355 events in the log.
+
+- The hub's `requestedCredentials` have the structure `{format, meta: {vctValues | doctypeValue}, claims: [{path}]}`. The existing function for certificates (`rcCredentials`) already reads this form.
+- 59 pairs of relying party and type are requested. For 3 of them there is no registration certificate, so certificates alone would miss them.
+- The rule was replayed over the whole log. After the first sync and the mapping change it finds **11 new requests in 5 syncs within two days**. The volume is small. The mapping change alone would have caused 1 false alarm without the exception above.
+- **The PID is requested under several names:** `urn:eudi:pid:de:1` (33 relying parties), `eu.europa.ec.eudi.pid.1` (10 as mdoc, 1 as SD-JWT), `urn:eudi:pid:1` (2) and `eu.europa.ec.eudi.pid.de.1` (1). One subscription must therefore accept several types.
+- **The register contains typing errors:** one relying party requests `urn:eudi:pid:de:1"` with a quotation mark at the end. An exact comparison does not match it. The suggestions in the form show such variants, and the service does not correct them.
 
 ## Subscribing
 
@@ -67,11 +79,11 @@ Content-Type: application/json
 {
   "channel": "webhook",
   "url": "https://example.com/hooks/eudi",
-  "filter": { "credentialMeta": "urn:eudi:pid:de:1" }
+  "filter": { "credentialMeta": ["urn:eudi:pid:de:1", "eu.europa.ec.eudi.pid.1"] }
 }
 ```
 
-- The filter uses the names of the existing search: `identifier`, `credentialMeta` and optionally `credentialFormat`. At least one of the first two is required.
+- The filter uses the names of the existing search: `identifier`, `credentialMeta` and optionally `credentialFormat`. At least one of the first two is required. `credentialMeta` takes up to 20 types, and one match is enough.
 - `identifier` is the `wrpId` or any other registered identifier, such as the trade-register number. This makes it possible to wait for a party that is **not registered yet**.
 - A type nobody requests yet is accepted. The answer and the confirmation mail say how many relying parties request it today, so a typing error is noticed.
 - A subscription starts at the time it is confirmed. Earlier events are not sent.
@@ -117,7 +129,7 @@ One message per subscription and sync, with everything that matched. A webhook r
       "claims": ["given_name", "age_equal_or_over.18"],
       "intended_use_id": "…",
       "purpose": [{ "lang": "en", "content": "…" }],
-      "basis": "registration_certificate",
+      "certificate_backed": true,
       "event_id": "…",
       "sequence_number": "302",
       "links": { "wrp": "https://registrar.eudi-wallet.dev/wrp/…", "ui": "https://registrar.eudi-wallet.dev/ui#/wrp/…" }
@@ -219,7 +231,7 @@ Each step can be merged and used on its own.
 
 ## Decisions needed
 
-1. **Uses without a certificate:** should the hub's own list also trigger a notification? *Suggested: yes, marked with `basis`.* To be checked first: the code treats `requestedCredentials` as untyped data, so its real structure has to be confirmed against the hub.
+1. **Uses without a certificate:** should the hub's own list also trigger a notification? *Suggested: yes, marked with `certificate_backed: false`.*
 2. **Same process or separate service?** *Suggested: same process, off by default.*
 3. **More claims of a known type:** report them too? *Suggested: not in the first version.*
 4. **Mail relay and sender address:** which provider, and which domain? SPF, DKIM and DMARC have to be set up for it. Needed for step 3 only.
