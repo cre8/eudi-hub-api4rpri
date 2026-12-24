@@ -79,12 +79,13 @@ The event log is written so that a crash, a kill or a full disk never leaves it 
 |---|---|---|
 | `PUBLIC_BASE_URL` | `http://localhost:$PORT` (env file: `https://registrar.eudi-wallet.dev`) | API base URL = register identifier (`registry_uri`, `iss`) |
 | `HUB_BASE_URL` | `https://api.eudi-hub.gov.de/transparency` | Source |
-| `SYNC_INTERVAL_MS` | `3600000` | Polling interval (the hub updates once a day; ETag makes unchanged polls cheap) |
+| `SYNC_INTERVAL_MS` | `3600000` | Polling interval (the hub publishes a new snapshot about every two hours; ETag makes polls in between cheap) |
 | `DATA_DIR` | `./data` | Event log (`events.jsonl`), log identity, sync state, keys |
 | `REGISTRAR_ID`, `REGISTER_COUNTRY` | `DE-EUDI-HUB-MIRROR`, `DE` | Discovery document. As a mirror, do not use the hub's own identifier |
 | `MIRROR_OPERATOR` | – | Who runs the mirror, shown in `x_mirror.operator` |
 | `OPERATED_FOR_REGISTRAR` | `false` | `true` only when the service is run by the registrar or on its behalf: removes the mirror notice (see Mirror notice) and makes `DE-EUDI-HUB` the default `REGISTRAR_ID` |
-| `CANCEL_AFTER_SNAPSHOTS` | `3` | A WRP is recorded as cancelled after it was absent from this many hub snapshots in a row |
+| `CANCEL_AFTER_SNAPSHOTS` | `3` | A WRP is recorded as cancelled after it was absent from this many hub snapshots in a row, and for `CANCEL_AFTER_HOURS` |
+| `CANCEL_AFTER_HOURS` | `48` | The least time a WRP must be absent before it is recorded as cancelled. `0`: only the snapshots count |
 | `MAX_MISSING_PERCENT` | `10` | A hub snapshot is refused when more than this share of the registered WRPs (but at least one) is absent from it |
 | `DEFAULT_SERVICE_IDENTIFIER` | `default` | `serviceIdentifier` of the one service built per WRP |
 | `SOURCE_CA_URLS` | the hub's `root.pem`, `access-certificates.pem` and `registration-certificates.pem` under `https://eudi-hub.gov.de/trust/` | Comma-separated URLs of the CA certificates of the source (PEM or DER), read at every sync and kept in `DATA_DIR/source-ca.pem`. Empty: none are read |
@@ -107,7 +108,7 @@ statements and Merkle proofs. None of these exist in the hub.
 | Hub change | Event(s) appended |
 |---|---|
 | WRP appears, or its registered data or status changes | `registration_recorded` with a registration record (A.2.15) signed by the middleware |
-| WRP not listed in `CANCEL_AFTER_SNAPSHOTS` (3) hub snapshots in a row | `registration_recorded` with `registration_status: cancelled` |
+| WRP not listed in `CANCEL_AFTER_SNAPSHOTS` (3) hub snapshots in a row and for `CANCEL_AFTER_HOURS` (48) | `registration_recorded` with `registration_status: cancelled` |
 | New certificate | `certificate_issued` (access certificate PEM → `application/pkix-cert` DER; registration certificate → `application/jwt`) |
 | Certificate status `revoked` | `certificate_revoked` with the hub's `revokedAt` as `effective_at` |
 
@@ -119,7 +120,7 @@ An event can never be removed from the log, so a bad answer of the hub must not 
 
 - **Incomplete answers are refused.** The list must have as many WRPs as its own `pagination.total`, and every page must be of the same snapshot.
 - **Mass disappearance is refused.** When more than `MAX_MISSING_PERCENT` of the WRPs with a registration that is not cancelled are absent (an empty list, for example), the sync fails and no event is written. `/status` shows the reason in `sync.lastError`, and the next poll tries again. If that many WRPs really left the register, raise `MAX_MISSING_PERCENT` until the snapshot is applied.
-- **Cancellation waits.** A WRP that the hub no longer lists is recorded as cancelled only after `CANCEL_AFTER_SNAPSHOTS` different hub snapshots in a row (with a daily hub update: on the third day). Until then `/status` lists it under `sync.missing`. If it comes back, nothing is recorded.
+- **Cancellation waits.** A WRP that the hub no longer lists is recorded as cancelled only after `CANCEL_AFTER_SNAPSHOTS` different hub snapshots in a row **and** at least `CANCEL_AFTER_HOURS` after it was first absent. The hub publishes about every two hours, also when nothing changed, so the snapshots alone would be over in four hours. They still count, so that a hub that stops publishing cancels nobody. Until then `/status` lists it under `sync.missing`. If it comes back, nothing is recorded.
 - **Unknown statuses are not cancellations.** `active`, `suspend…` and `cancelled`/`canceled`/`revoked`/`withdrawn`/`terminated`/`deregistered` are mapped. With any other hub status a registered WRP keeps its recorded status, and a new WRP is not recorded until its status is known. Both are logged as warnings.
 
 `node test/sync.mjs` (also run in CI) checks these cases against a fake hub.

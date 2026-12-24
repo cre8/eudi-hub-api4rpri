@@ -23,7 +23,7 @@ export interface AppConfig {
   publicBaseUrl: string;
   /** Base URL of the EUDI Hub Transparency API (without /v1/...). */
   hubBaseUrl: string;
-  /** How often the hub is polled. The hub itself updates once a day. */
+  /** How often the hub is polled. The hub publishes a new snapshot about every two hours. */
   syncIntervalMs: number;
   /** Directory for the event log, log identity and signing keys. */
   dataDir: string;
@@ -45,6 +45,8 @@ export interface AppConfig {
   mirrorOperator?: string;
   /** A WRP is recorded as cancelled after it was absent from this many hub snapshots in a row. */
   cancelAfterSnapshots: number;
+  /** ... and for at least this many hours: how often the hub publishes snapshots is up to the hub. */
+  cancelAfterHours: number;
   /** A snapshot is refused when more than this share (percent, but at least one WRP) of the registered WRPs is absent from it. */
   maxMissingPercent: number;
   /** Where the source register publishes its CA certificates (PEM or DER). */
@@ -102,6 +104,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     mirror,
     mirrorOperator: env.MIRROR_OPERATOR || undefined,
     cancelAfterSnapshots: int('CANCEL_AFTER_SNAPSHOTS', 3, 1, 1000),
+    cancelAfterHours: int('CANCEL_AFTER_HOURS', 48, 0, 8760),
     maxMissingPercent: int('MAX_MISSING_PERCENT', 10, 0, 100),
     sourceCaUrls: (
       env.SOURCE_CA_URLS ??

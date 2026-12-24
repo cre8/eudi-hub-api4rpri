@@ -46,7 +46,7 @@ Consequences of this rule:
 
 **No false alarms from the service itself.** The first sync, and the first sync after a change of the mapping (`MAPPING_VERSION`), add events that are new to the log but not new in the register. They cause no notifications. The affected range is saved before the events are appended, so a restart does not change that.
 
-**Speed.** The service polls hourly. On 2026-12-23 and 24, changes arrived about every two hours, not once a day as the README says. A notification would therefore usually arrive within a few hours after the hub has the change. Changes undone between two hub snapshots are never seen.
+**Speed.** The service polls hourly. On 2026-12-23 and 24, changes arrived about every two hours, not once a day as assumed before. A notification would therefore usually arrive within a few hours after the hub has the change. Changes undone between two hub snapshots are never seen.
 
 ### Checked against the live register
 

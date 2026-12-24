@@ -61,7 +61,8 @@ interface MissingWrp {
  * two snapshots:
  *  - registration_recorded when a WRP appears, when its registered
  *    information or status changes, or (status cancelled) when it has been
- *    absent from CANCEL_AFTER_SNAPSHOTS hub snapshots in a row;
+ *    absent from CANCEL_AFTER_SNAPSHOTS hub snapshots in a row and for at
+ *    least CANCEL_AFTER_HOURS;
  *  - certificate_issued for every certificate not yet in the log;
  *  - certificate_revoked when the hub reports a certificate as revoked.
  * Within one batch records come first, then issuances, then revocations
@@ -233,7 +234,7 @@ export class SyncService implements OnApplicationShutdown {
     }
 
     // WRPs that the hub no longer lists. Their registration is recorded as
-    // cancelled only after they stayed away for several snapshots.
+    // cancelled only after they stayed away for several snapshots and long enough.
     const registered = [...this.records].filter(([, r]) => r.registration_status !== 'cancelled');
     const absent = registered.filter(([wrpId]) => !seen.has(wrpId));
     // At least one, so that a small register can still lose a WRP.
@@ -252,9 +253,10 @@ export class SyncService implements OnApplicationShutdown {
         : m.lastSnapshot === snap.syncedAt
           ? m // the same hub snapshot read again
           : { since: m.since, snapshots: m.snapshots + 1, lastSnapshot: snap.syncedAt };
-      if (entry.snapshots < this.cfg.cancelAfterSnapshots) {
+      const hours = (Date.now() - Date.parse(entry.since)) / 3_600_000;
+      if (entry.snapshots < this.cfg.cancelAfterSnapshots || hours < this.cfg.cancelAfterHours) {
         missing[wrpId] = entry;
-        this.log.warn(`WRP ${wrpId} not listed by the hub (${entry.snapshots} of ${this.cfg.cancelAfterSnapshots} snapshots before cancellation)`);
+        this.log.warn(`WRP ${wrpId} not listed by the hub (before cancellation: ${entry.snapshots} of ${this.cfg.cancelAfterSnapshots} snapshots, ${Math.floor(hours)} of ${this.cfg.cancelAfterHours} hours)`);
         continue;
       }
       const services = (prev.services ?? []).map((s) => ({ ...s, status: 'revoked' as const, revokedAt: s.revokedAt ?? today }));
