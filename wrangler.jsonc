@@ -1,12 +1,20 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  // A Worker that only serves the static site built into dist/; it runs no code of its own.
+  // The static site built into dist/, and a small Worker that answers /api/* from the mirror.
   "name": "eudi-hub-monitor",
+  "main": "worker/index.ts",
   "compatibility_date": "2026-12-21",
   "assets": {
     "directory": "./dist",
-    "not_found_handling": "404-page"
+    "not_found_handling": "404-page",
+    // Everything else is a file or 404.html and does not run the Worker.
+    "run_worker_first": ["/api/*"]
   },
+  "vars": {
+    // github.com/cre8/eudi-hub-api4rpri; the Worker reads its resources under /x.
+    "MIRROR_URL": "https://registrar.eudi-wallet.dev"
+  },
+  // The Worker's cache does nothing on workers.dev and in previews.
   "workers_dev": false,
   "preview_urls": false,
   "routes": [{ "pattern": "monitor.eudi-wallet.dev", "custom_domain": true }]

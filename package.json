@@ -2,25 +2,22 @@
   "name": "eudi-hub-monitor",
   "private": true,
   "version": "0.1.0",
-  "description": "Crawler and viewer for the EUDI Hub transparency register of wallet relying parties",
+  "description": "Viewer for the EUDI Hub transparency register of wallet relying parties",
   "type": "module",
   "engines": {
     "node": ">=24"
   },
   "scripts": {
-    "crawl": "node scripts/crawl.ts",
-    "build:data": "node scripts/build-data.ts",
-    "dev": "npm run build:data && vite",
+    "dev": "vite",
     "typecheck": "tsc --noEmit",
-    "build": "npm run build:data && npm run typecheck && vite build",
+    "build": "npm run typecheck && vite build",
     "preview": "vite preview",
-    "test": "node --test \"src/**/*.test.ts\"",
+    "test": "node --test \"src/**/*.test.ts\" \"worker/**/*.test.ts\"",
     "deploy": "npm run build && wrangler deploy"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.1",
-    "@fontsource-variable/geist-mono": "^5.3.1",
-    "minisearch": "^7.2.0"
+    "@fontsource-variable/geist-mono": "^5.3.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

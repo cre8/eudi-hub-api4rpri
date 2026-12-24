@@ -1,58 +1,83 @@
 # EUDI Hub Monitor
 
-Crawls the [EUDI Hub transparency API](https://api.eudi-hub.gov.de/transparency/v1/wallet-relying-parties)
-every night, keeps every crawl, and serves a static site to search the register and see what it says
-in aggregate: who requests or issues which credentials, which fields they ask for, why, and what is asked
-for together.
+A site to search the [EUDI Hub transparency register](https://api.eudi-hub.gov.de/transparency/v1/wallet-relying-parties)
+and see what it says in aggregate: who requests or issues which credentials, which fields they ask for, why,
+and what is asked for together.
 
 Not an official EUDI Hub service. The API lists the live register only, never the sandbox
 ([API documentation](https://eudi-hub.gov.de/api/docs)).
+
+## How it works
+
+```
+EUDI Hub  →  mirror (eudi-hub-api4rpri)  →  Worker /api/*  →  pages in the browser
+             reads the register, keeps       caches            ask for what they show
+             its history, does the analysis
+```
+
+| Part | Where | What it does |
+| --- | --- | --- |
+| Mirror | [eudi-hub-api4rpri](https://github.com/cre8/eudi-hub-api4rpri), <https://registrar.eudi-wallet.dev> | Reads the register, records every change and offers search and statistics as JSON under `/x`. |
+| Contract | `src/lib/contract.ts` | The shapes of those answers. The same file is `src/analysis/contract.ts` in the mirror; change both together. |
+| Worker | `worker/index.ts` | Answers `/api/<path>` from the mirror's `/x/<path>`, with a cache. |
+| API client | `src/lib/api.ts` | One typed method per resource; keeps answers for a minute, so that a language switch or the back button needs no request. |
+| Vocabulary | `src/lib/vocabulary.ts` | Names for the ids in the answers, in English and German, from `/x/vocabulary`. |
+| Pages | `src/pages/*`, `src/ui/*` | Hash-routed. Each page loads its answer and draws it; long lists come in parts. |
+
+The browser computes no statistics, and no page loads data that grows without limit with the register.
+
+### The Worker and its cache
+
+The site is static files. The Worker runs for `/api/*` only. It passes on the resources and parameters of the
+contract and nothing else, and sends nothing about the visitor to the mirror.
+
+| Age of the stored answer | What happens |
+| --- | --- |
+| up to 1 minute | served as it is; from 5 seconds on also renewed in the background when the browser asks for a fresh answer |
+| up to 1 hour | served at once, renewed in the background |
+| older | the mirror is asked and waited for, 8 seconds at most |
+| up to 7 days, when the mirror fails | the last good answer, with `x-stale: 1` and its age in `x-data-age`; the page says so |
+
+Without a stored answer a failure is a 502 or 504 with `{ error, message }`. The cache is Cloudflare's Cache API:
+each data centre has its own, and on `workers.dev` and in previews it does nothing.
+
+### Where the rules are
+
+What belongs to one credential, which field names mean the same, plain field names, purpose categories and the
+data quality checks are rules of the mirror (`src/analysis` there). The data quality page shows them, so readers
+can check what was merged. Nothing has to change here when they do.
+
+### Old snapshots
+
+`data/snapshots` holds the register as this repository crawled it itself from 2026-12-20 to 2026-12-24. It is an archive:
+nothing reads it any more. The history now comes from the mirror's event log.
 
 ## Run it
 
 ```bash
 npm install
-npm run crawl        # stores data/snapshots/<sync date>.json
-npm run dev          # builds public/data/register.json and starts Vite
+npm run dev          # Vite, with /api taken from the public mirror
+npm test             # unit tests
+npm run build        # type check, then the static site in dist/
+npm run preview      # serves dist/, with /api as in dev
 ```
 
-`npm run build` writes the static site to `dist/`. `npm test` runs the unit tests of the normalisation.
-Node 24 or later is needed: the scripts are TypeScript run by Node directly.
-
-## How it works
-
-| Step | File | Output |
-| --- | --- | --- |
-| Crawl | `scripts/crawl.ts` | `data/snapshots/YYYY-MM-DD.json`, one per register sync. Certificate bodies are replaced by their SHA-256. |
-| Normalise | `src/lib/normalize.ts`, `src/lib/aliases.ts` | Credential types grouped into families, field names mapped across formats, broken field paths repaired. |
-| Count | `src/lib/fields.ts` | Plain field names in English and German; a whole entry such as `address` counts as its parts, several age thresholds count as one field. |
-| Analyse | `scripts/build-data.ts` | `public/data/register.json`: the latest register, events (register dates + differences between snapshots), data quality findings. |
-| View | `src/pages/*` | Hash-routed static pages; all statistics are computed in the browser from `register.json`. |
-
-The register has no history of its own. Removals and status changes are only visible from the day the
-nightly crawl started, so keep the snapshots in git.
-
-### Keeping the grouping current
-
-New credential types show up as their own family until they are added to `FAMILIES` in
-`src/lib/aliases.ts`. Field names that mean the same go into `CLAIM_ALIASES`. The data quality page lists
-both mappings, so readers can check what was merged.
-
-Plain field names (`LABELS`) and the parts of whole entries (`CLAIM_PARENTS`) are in `src/lib/fields.ts`.
-A field without a plain name is shown under its registered path. Statistics about what is asked together
-count parties, not intended uses, so a party that registers the same request several times counts once.
-
-Purpose categories (`src/lib/categories.ts`) come from keywords in the German and English purpose texts.
-They sort; they do not judge.
+Node 24 or later is needed. `MIRROR_URL` points `dev` and `preview` to another mirror, e.g.
+`MIRROR_URL=http://localhost:3486 npm run dev` with one that runs on your machine. Both leave out the Worker; to run it as well:
+`npm run build && npx wrangler dev --var MIRROR_URL:http://localhost:3486`.
 
 ## Deploy
 
-The site runs at <https://monitor.eudi-wallet.dev> as a Cloudflare Worker that serves only the
-static files in `dist/` (`wrangler.jsonc`); it runs no code of its own. `public/_headers` sets the
-security headers; caching is left to Cloudflare's default, so browsers revalidate.
+The site runs at <https://monitor.eudi-wallet.dev> as a Cloudflare Worker with static assets (`wrangler.jsonc`).
+`public/_headers` sets the security headers of the files; caching them is left to Cloudflare's default, so
+browsers revalidate.
 
-`.github/workflows/crawl-and-deploy.yml` crawls at 00:00 UTC, commits a new snapshot when the register
-changed, then builds and deploys with `wrangler deploy`. A push to `main` deploys without crawling.
+`.github/workflows/deploy.yml` tests, builds and deploys on every push to `main`, or by hand. New data needs no deploy.
+
+**The mirror goes first.** When the contract changes, deploy eudi-hub-api4rpri, then this site. A change that breaks readers
+raises `apiVersion` in the mirror and `API_VERSION` in `src/lib/api-common.ts`. The workflow asks the mirror for `/x/vocabulary` and stops
+when it does not answer with the version the site needs. A page that gets another version says that the register could not be loaded.
+
 The workflow needs two repository secrets:
 
 | Secret | Value |
@@ -60,5 +85,4 @@ The workflow needs two repository secrets:
 | `CLOUDFLARE_API_TOKEN` | API token with "Workers Scripts: Edit" on the account and "Workers Routes: Edit" on the `eudi-wallet.dev` zone |
 | `CLOUDFLARE_ACCOUNT_ID` | The Cloudflare account that holds the `eudi-wallet.dev` zone |
 
-The first deploy creates the Worker `eudi-hub-monitor` and the DNS record for `monitor.eudi-wallet.dev`.
-To deploy from your machine: `npx wrangler login`, then `npm run deploy`.
+To deploy from your machine: `npx wrangler login`, then `npm run deploy`. That skips the check of the mirror.

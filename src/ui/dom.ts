@@ -1,4 +1,4 @@
-import type { Text } from '../lib/types.ts';
+import type { Text } from '../lib/contract.ts';
 
 const ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
@@ -35,6 +35,13 @@ function render(v: unknown): string {
   if (v === null || v === undefined || v === false) return '';
   if (typeof v === 'boolean') return String(v);
   return esc(v);
+}
+
+/** Markup as nodes, to be put into the page. */
+export function fragment(markup: string): DocumentFragment {
+  const template = document.createElement('template');
+  template.innerHTML = markup;
+  return template.content;
 }
 
 export type Lang = 'en' | 'de';
@@ -93,6 +100,13 @@ export function dateTime(iso: string | null | undefined): string {
     timeZone: 'Europe/Berlin',
     timeZoneName: 'short',
   });
+}
+
+/** "3 hours ago" / "vor 3 Stunden" */
+export function ago(seconds: number): string {
+  const [n, unit] =
+    seconds < 90 ? [1, 'minute' as const] : seconds < 5400 ? [seconds / 60, 'minute' as const] : seconds < 129_600 ? [seconds / 3600, 'hour' as const] : [seconds / 86_400, 'day' as const];
+  return new Intl.RelativeTimeFormat(locale()).format(-Math.round(n), unit);
 }
 
 export function shortDate(iso: string): string {

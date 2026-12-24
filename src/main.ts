@@ -1,20 +1,17 @@
 import '@fontsource-variable/geist';
 import '@fontsource-variable/geist-mono';
 import './style.css';
-import { Analytics } from './lib/analytics.ts';
-import type { Register } from './lib/types.ts';
-import { changesPage } from './pages/changes.ts';
-import { credentialPage, credentialsPage } from './pages/credentials.ts';
-import { ecosystemPage } from './pages/ecosystem.ts';
-import { fieldPage, fieldsPage } from './pages/fields.ts';
-import { linksPage } from './pages/links.ts';
-import { overviewPage } from './pages/overview.ts';
-import { qualityPage } from './pages/quality.ts';
-import { rpPage } from './pages/rp.ts';
-import { bindSearch, searchPage } from './pages/search.ts';
+import { Api, type Received } from './lib/api.ts';
+import type { Meta } from './lib/contract.ts';
+import { Vocabulary } from './lib/vocabulary.ts';
+import { pageOf } from './pages/index.ts';
+import type { At } from './pages/page.ts';
 import { installTooltip } from './ui/charts.ts';
+import { errorNote, errorPage, errorTitle } from './ui/error.ts';
+import { addressChanged, installForms, placeContent } from './ui/forms.ts';
 import { installGraphHighlight } from './ui/graph.ts';
-import { type Html, L, LH, date, dateTime, html, preferredLang, route, setPreferredLang } from './ui/dom.ts';
+import { type Html, L, LH, ago, date, dateTime, fragment, html, preferredLang, route, setPreferredLang } from './ui/dom.ts';
+import { type Brought, type MoreList, addEntries, showMore } from './ui/more.ts';
 
 const API = 'https://api.eudi-hub.gov.de/transparency/v1/wallet-relying-parties';
 const DOCS = 'https://eudi-hub.gov.de/api/docs';
@@ -34,54 +31,67 @@ const nav = () =>
 const main = document.querySelector<HTMLElement>('#main')!;
 const navEl = document.querySelector<HTMLElement>('#nav')!;
 const footer = document.querySelector<HTMLElement>('#footer')!;
+const notice = document.querySelector<HTMLElement>('#notice')!;
 
-function parseHash(): { path: string[]; params: Record<string, string> } {
-  const [p = '', q = ''] = location.hash.replace(/^#\/?/, '').split('?');
-  return {
-    path: p.split('/').filter(Boolean).map(decodeURIComponent),
-    params: Object.fromEntries(new URLSearchParams(q)),
-  };
+/** What stands in <main>, so that a language switch can draw it again without a request. */
+interface View {
+  at: At;
+  section: string;
+  /** Not there for the page that says that nothing could be loaded. */
+  v?: Vocabulary;
+  lists?: Record<string, MoreList<unknown>>;
+  /** What "Show more" has added since, in that order. */
+  brought?: Brought[];
+  title(): string;
+  content(): Html;
 }
 
-function page(a: Analytics): { html: Html; section: string; title: string } {
-  const { path, params } = parseHash();
-  const [section = '', id = ''] = path;
-  switch (section) {
-    case '':
-      return { html: overviewPage(a), section, title: L('Overview', 'Übersicht') };
-    case 'search':
-      return { html: searchPage(a, params), section, title: L('Search', 'Suche') };
-    case 'rp':
-      return { html: rpPage(a, id, params.field), section: 'search', title: a.rp(id)?.name ?? L('Not found', 'Nicht gefunden') };
-    case 'credentials':
-      return { html: credentialsPage(a), section, title: L('Credentials', 'Nachweise') };
-    case 'credential':
-      return { html: credentialPage(a, id), section: 'credentials', title: a.familyLabel(id) };
-    case 'fields':
-      return { html: fieldsPage(a, params.family), section, title: L('Fields', 'Felder') };
-    case 'field':
-      return { html: fieldPage(a, id), section: 'fields', title: a.claimLabel(id) };
-    case 'links':
-      return { html: linksPage(a, params.family), section, title: L('Links', 'Zusammenhänge') };
-    case 'ecosystem':
-      return { html: ecosystemPage(a), section, title: L('Ecosystem', 'Ökosystem') };
-    case 'changes':
-      return { html: changesPage(a, params), section, title: L('Changes', 'Änderungen') };
-    case 'quality':
-      return { html: qualityPage(a), section, title: L('Data quality', 'Datenqualität') };
-    default:
-      return {
-        html: html`<h1 tabindex="-1">${L('Not found', 'Nicht gefunden')}</h1><p><a href="#/">${L('Back to the overview', 'Zurück zur Übersicht')}</a></p>`,
-        section: '',
-        title: L('Not found', 'Nicht gefunden'),
-      };
-  }
-}
-
+let view: View | undefined;
+/** The latest navigation, by number. Whatever an earlier one still brings is dropped. */
+let latest = 0;
+/** The results of the search could not be loaded; the form and the page before them are still there. */
+let resultsMissing = false;
+let vocabulary: Vocabulary | undefined;
+/** The answer it was made from. */
+let vocabularyData: unknown;
+let meta: Meta | undefined;
+/** Age in seconds of the oldest answer on the page that the mirror could not renew; null when there is none. */
+let staleFor: number | null = null;
+/** The path whose page was shown last: with the same one, only parameters have changed and the visitor stays where they are. */
 let lastPath = '';
 
-/** Interface parts outside <main>: navigation, language switch, footer, skip link. */
-function renderChrome(a: Analytics, section: string): void {
+const decode = (part: string): string => {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
+  }
+};
+
+function parseHash(): At {
+  const [p = '', q = ''] = location.hash.replace(/^#\/?/, '').split('?');
+  const [section = '', id = ''] = p.split('/').filter(Boolean).map(decode);
+  return { section, id, params: Object.fromEntries(new URLSearchParams(q)) };
+}
+
+function noteAnswer(answer: Received<unknown>): void {
+  meta = answer.meta;
+  if (answer.staleFor !== null) staleFor = Math.max(staleFor ?? 0, answer.staleFor);
+}
+
+/** The names for the ids in all answers. An older vocabulary is better than none. */
+async function loadVocabulary(): Promise<Vocabulary> {
+  try {
+    const { data } = await new Api((answer) => (meta ??= answer.meta)).vocabulary();
+    if (data !== vocabularyData) vocabulary = new Vocabulary((vocabularyData = data));
+  } catch (err) {
+    if (!vocabulary) throw err;
+  }
+  return vocabulary!;
+}
+
+/** Interface parts outside <main>: navigation, language switch, skip link. */
+function renderChrome(section: string): void {
   const lang = preferredLang();
   document.documentElement.lang = lang;
   navEl.setAttribute('aria-label', L('Sections', 'Bereiche'));
@@ -100,102 +110,177 @@ function renderChrome(a: Analytics, section: string): void {
 
   document.querySelector('.skip-link')!.textContent = L('Skip to content', 'Zum Inhalt springen');
   document.querySelector('.unofficial')!.textContent = L('unofficial', 'inoffiziell');
-  document.querySelector('#sync')!.textContent = L(`Synced ${dateTime(a.register.syncedAt)}`, `Stand ${dateTime(a.register.syncedAt)}`);
+  renderState();
+}
+
+/** What the page says about the state of its data. Before the first answer that is nothing. */
+function renderState(): void {
+  const synced = dateTime(meta?.hubSyncedAt);
+  document.querySelector('#sync')!.textContent = meta ? L(`Synced ${synced}`, `Stand ${synced}`) : '';
 
   const api = html`<a href="${API}" target="_blank" rel="noopener noreferrer">${L('EUDI Hub transparency API', 'Transparenz-API des EUDI Hub')}</a>`;
   const docs = html`<a href="${DOCS}" target="_blank" rel="noopener noreferrer">${L('API documentation', 'API-Dokumentation')}</a>`;
   footer.innerHTML = LH(
-    html`Register state ${dateTime(a.register.syncedAt)} · crawled nightly since ${date(a.register.snapshots[0])} · source: ${api} (live register, not the sandbox; ${docs}). Not an official EUDI Hub service.`,
-    html`Registerstand ${dateTime(a.register.syncedAt)} · nächtlich abgerufen seit ${date(a.register.snapshots[0])} · Quelle: ${api} (Live-Register, nicht die Sandbox; ${docs}). Kein offizieller Dienst des EUDI Hub.`,
+    html`${meta ? `Register state ${synced} · changes recorded since ${date(meta.historySince)} · source` : 'Source'}: ${api} (live register, not the sandbox; ${docs}). Not an official EUDI Hub service.`,
+    html`${meta ? `Registerstand ${synced} · Änderungen aufgezeichnet seit ${date(meta.historySince)} · Quelle` : 'Quelle'}: ${api} (Live-Register, nicht die Sandbox; ${docs}). Kein offizieller Dienst des EUDI Hub.`,
   ).toString();
+
+  const text =
+    staleFor === null
+      ? ''
+      : L(
+          `The register service does not answer at the moment. This page shows data loaded ${ago(staleFor)}.`,
+          `Der Registerdienst antwortet gerade nicht. Diese Seite zeigt Daten, die ${ago(staleFor)} geladen wurden.`,
+        );
+  // Read aloud when it changes, so it is only touched then.
+  if (notice.textContent !== text) notice.textContent = text;
 }
 
-function render(a: Analytics): void {
-  const active = document.activeElement as HTMLInputElement | null;
-  const focusName = active?.closest('#search-form') ? active.name : null;
-  const caret = focusName === 'q' ? active!.selectionStart : null;
-
-  // Every change of a filter renders the page anew; the toggle stays as the visitor left it.
-  const moreFilters = () => main.querySelector<HTMLDetailsElement>('.more-filters');
-  const moreOpen = moreFilters()?.open;
-
-  a.lang = preferredLang();
-  const { html: content, section, title } = page(a);
-  main.innerHTML = content.toString();
-  const more = moreFilters();
-  if (more && moreOpen !== undefined) more.open = moreOpen;
-  document.title = `${title} · EUDI Hub Monitor`;
-  renderChrome(a, section);
-
-  bindSearch();
-  for (const form of main.querySelectorAll<HTMLFormElement>('form[data-nav]')) {
-    form.addEventListener('change', () => {
-      const q = new URLSearchParams([...new FormData(form).entries()].map(([k, v]) => [k, String(v)]).filter(([, v]) => v));
-      location.hash = `#/${form.dataset.nav}${q.size ? `?${q}` : ''}`;
-    });
+/** Draws the view. `sameData`: again, after a language switch. */
+function show(next: View, sameData = false): void {
+  if (next.v) next.v.lang = preferredLang();
+  const title = next.title();
+  const content = next.content().toString();
+  placeContent(main, content, sameData);
+  // Before anything asks for the layout: the page keeps its height, and so the visitor their place.
+  for (const b of next.brought ?? []) {
+    const button = main.querySelector<HTMLButtonElement>(`button[data-more="${CSS.escape(b.more)}"]`);
+    if (button) addEntries(button, { v: next.v!, at: next.at, lists: next.lists! }, b);
   }
+  main.removeAttribute('aria-busy');
+  resultsMissing = false;
+  view = next;
+  document.title = `${title} · EUDI Hub Monitor`;
+  renderChrome(next.section);
+}
 
-  const path = location.hash.split('?')[0] ?? '';
-  if (focusName) {
-    const el = main.querySelector<HTMLInputElement>(`#search-form [name="${focusName}"]`);
-    el?.focus();
-    if (el && caret !== null) el.setSelectionRange(caret, caret);
-  } else if (path !== lastPath) {
+/** A new page begins at its top, with the focus on its heading. `y`: where the visitor was in it before. */
+function arrive(path: string, y?: number): void {
+  if (path !== lastPath) {
     window.scrollTo(0, 0);
     main.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true });
   }
+  if (y !== undefined) window.scrollTo(0, y);
   lastPath = path;
 }
 
-async function start(): Promise<void> {
-  document.documentElement.lang = preferredLang();
+function showError(err: unknown, at: At, section: string): void {
+  console.error(err);
+  const form = main.querySelector('#search-form');
+  if (form && at.section === 'search') {
+    // Keep the form and what is being typed into it.
+    while (form.nextSibling) form.nextSibling.remove();
+    form.after(fragment(errorNote(err).toString()));
+    main.removeAttribute('aria-busy');
+    resultsMissing = true;
+    renderState();
+    return;
+  }
+  staleFor = null;
+  show({ at, section, title: errorTitle, content: () => errorPage(err) });
+  lastPath = '';
+  arrive('error');
+}
+
+/**
+ * Loads and shows what the address says. Until the answers are there the page before stays,
+ * and when the visitor goes on in the meantime they are dropped.
+ * `moved`: the address is another one, or the site was just opened.
+ */
+async function navigate(moved = false): Promise<void> {
+  const mine = ++latest;
+  const at = parseHash();
+  const path = location.hash.split('?')[0] ?? '';
+  // A step in the history knows where the visitor was. Not used between two pages: those begin at the top.
+  const y = moved && (!view || path === lastPath) ? (history.state as { y?: number } | null)?.y : undefined;
+  const page = pageOf(at.section);
+  const answers: Received<unknown>[] = [];
+  main.setAttribute('aria-busy', 'true');
   try {
-    const res = await fetch(`${import.meta.env.BASE_URL}data/register.json`);
-    if (!res.ok) throw new Error(`register.json answered ${res.status}`);
-    const a = new Analytics((await res.json()) as Register);
-    installTooltip();
-    installGraphHighlight();
-    document.querySelector('.skip-link')?.addEventListener('click', (e) => {
-      e.preventDefault();
-      main.focus();
-    });
-    document.querySelector<HTMLElement>('#lang')!.addEventListener('click', (e) => {
-      const l = (e.target as HTMLElement).closest<HTMLElement>('[data-lang]')?.dataset.lang;
-      if ((l === 'en' || l === 'de') && l !== preferredLang()) {
-        setPreferredLang(l);
-        render(a);
-        document.querySelector<HTMLElement>(`#lang [data-lang="${l}"]`)?.focus();
-      }
-    });
-    main.addEventListener('click', (e) => {
-      const anchor = (e.target as HTMLElement).closest<HTMLAnchorElement>('a[data-anchor]');
-      if (anchor) {
-        e.preventDefault();
-        document.querySelector(anchor.getAttribute('href')!)?.scrollIntoView({ behavior: 'smooth' });
-      }
-    });
-    main.addEventListener('submit', (e) => {
-      const form = (e.target as HTMLElement).closest<HTMLFormElement>('form[data-go]');
-      if (!form) return;
-      e.preventDefault();
-      const q = String(new FormData(form).get('q') ?? '').trim();
-      location.hash = route('search', { q });
-    });
-    // "/" jumps to the search field, as on most search-heavy sites.
-    document.addEventListener('keydown', (e) => {
-      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
-      const t = e.target as HTMLElement;
-      if (t.closest('input, textarea, select, [contenteditable]')) return;
-      e.preventDefault();
-      const field = main.querySelector<HTMLInputElement>('input[type="search"]');
-      if (field) field.focus();
-      else location.hash = route('search');
-    });
-    window.addEventListener('hashchange', () => render(a));
-    render(a);
+    const [v, data] = await Promise.all([loadVocabulary(), page.load(new Api((answer) => answers.push(answer)), at)]);
+    if (mine !== latest) return;
+    staleFor = null;
+    answers.forEach(noteAnswer);
+    show({ at, section: page.section, v, lists: page.lists, title: () => page.title(v, data, at), content: () => page.render(v, data, at) });
+    arrive(path, y);
   } catch (err) {
-    main.innerHTML = html`<h1>${L('Could not load the register', 'Das Register konnte nicht geladen werden')}</h1><p>${String(err)}</p>`.toString();
+    if (mine !== latest) return;
+    showError(err, at, page.section);
   }
 }
 
-void start();
+function start(): void {
+  // The page before is still there when the browser would scroll to where the next one was left.
+  // So the position is kept here, for a reload and for the back button between two selections on one page.
+  history.scrollRestoration = 'manual';
+  let resting: number | undefined;
+  window.addEventListener('scroll', () => {
+    clearTimeout(resting);
+    resting = window.setTimeout(() => {
+      if (!main.hasAttribute('aria-busy')) history.replaceState({ y: window.scrollY }, '');
+    }, 100);
+  });
+  installTooltip();
+  installGraphHighlight();
+  installForms(main, () => void navigate());
+  document.querySelector('.skip-link')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    main.focus();
+  });
+  document.querySelector<HTMLElement>('#lang')!.addEventListener('click', (e) => {
+    const l = (e.target as HTMLElement).closest<HTMLElement>('[data-lang]')?.dataset.lang;
+    if ((l === 'en' || l === 'de') && l !== preferredLang()) {
+      setPreferredLang(l);
+      const loading = main.hasAttribute('aria-busy');
+      const retry = resultsMissing;
+      if (view) show(view, true);
+      else renderChrome(pageOf(parseHash().section).section);
+      if (loading) main.setAttribute('aria-busy', 'true');
+      if (retry) void navigate();
+      document.querySelector<HTMLElement>(`#lang [data-lang="${l}"]`)?.focus();
+    }
+  });
+  main.addEventListener('click', (e) => {
+    const target = e.target as HTMLElement;
+    const anchor = target.closest<HTMLAnchorElement>('a[data-anchor]');
+    if (anchor) {
+      e.preventDefault();
+      document.querySelector(anchor.getAttribute('href')!)?.scrollIntoView({ behavior: 'smooth' });
+    }
+    if (target.closest('[data-retry]')) void navigate();
+    const more = target.closest<HTMLButtonElement>('button[data-more]');
+    const shown = view;
+    if (more && shown?.v && shown.lists) {
+      void showMore(
+        more,
+        { v: shown.v, at: shown.at, lists: shown.lists },
+        (answer) => {
+          if (view !== shown) return;
+          noteAnswer(answer);
+          renderState();
+        },
+        (brought) => (shown.brought ??= []).push(brought),
+      );
+    }
+  });
+  // "/" jumps to the search field, as on most search-heavy sites.
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
+    const t = e.target as HTMLElement;
+    if (t.closest('input, textarea, select, [contenteditable]')) return;
+    e.preventDefault();
+    const field = main.querySelector<HTMLInputElement>('input[type="search"]');
+    if (field) field.focus();
+    else location.hash = route('search');
+  });
+  window.addEventListener('hashchange', () => {
+    clearTimeout(resting);
+    addressChanged();
+    void navigate(true);
+  });
+  // The navigation works before the first answer, and without one.
+  renderChrome(pageOf(parseHash().section).section);
+  void navigate(true);
+}
+
+start();

@@ -1,16 +1,26 @@
-import type { Analytics } from '../lib/analytics.ts';
-import { CATEGORIES, OTHER_CATEGORY } from '../lib/categories.ts';
+import { type Received, orNull } from '../lib/api.ts';
+import type { CredentialStats, CredentialsStats, UseView } from '../lib/contract.ts';
+import type { Vocabulary } from '../lib/vocabulary.ts';
 import { dataTable, figure, hbar, statTiles } from '../ui/charts.ts';
 import { type Html, L, fmt, html, pct, pick, plural, route } from '../ui/dom.ts';
-import { catLabel, claimChips, claimHref, claimName, familyHref, formatLabel, notFound, pageHeader, rpLink } from '../ui/parts.ts';
+import { type MoreList, moreButton } from '../ui/more.ts';
+import { claimChips, claimHref, claimName, familyHref, formatLabel, notFound, pageHeader, partyLinks, rpLink } from '../ui/parts.ts';
+import type { PageModule } from './page.ts';
 
-export function credentialsPage(a: Analytics): Html {
-  const families = a.familiesByDemand();
-  const requested = families.filter((f) => f.requestedBy.size > 0);
-  const unrequested = families.filter((f) => f.requestedBy.size === 0);
-  const verifiers = a.rps.filter((r) => r.roles.verifier).length;
-  const formatsOf = (id: string) => [...new Set([...a.families.get(id)!.types.values()].flatMap((t) => [...t.formats]))].map(formatLabel);
-  const issuers = (ids: Set<string>) => [...ids].map((id, i) => html`${i ? ', ' : ''}${rpLink(a.rp(id)!)}`);
+const formats = (ids: string[]) => ids.map(formatLabel).join(', ');
+/** The search for everyone who declares to issue the credential. */
+const issuersHref = (id: string) => route('search', { issues: id });
+
+export const credentialsPage: PageModule<Received<CredentialsStats>> = {
+  section: 'credentials',
+  load: (api) => api.credentials(),
+  title: () => L('Credentials', 'Nachweise'),
+  render: (v, { data }) => credentials(v, data),
+};
+
+function credentials(v: Vocabulary, { verifiers, families }: CredentialsStats): Html {
+  const requested = families.filter((f) => f.requestedBy > 0);
+  const unrequested = families.filter((f) => f.requestedBy === 0);
   return html`
     ${pageHeader(
       L('Credentials', 'Nachweise'),
@@ -26,21 +36,21 @@ export function credentialsPage(a: Analytics): Html {
         `Balken: Beteiligte, die den Nachweis anfragen, von ${fmt(verifiers)}, die überhaupt Nachweise anfragen.`,
       )}</p>
       <div class="uses">${requested.map((f) => {
-        const id = f.family.id;
-        const top = a.claimStats(id).slice(0, 6);
+        const { id } = f;
+        const description = v.familyDescription(id);
         return html`<article class="use cred-card">
-          <h3><a href="${familyHref(id)}">${a.familyLabel(id)}</a></h3>
-          ${a.familyDescription(id) ? html`<p class="muted">${a.familyDescription(id)}</p>` : ''}
+          <h3><a href="${familyHref(id)}">${v.familyLabel(id)}</a></h3>
+          ${description ? html`<p class="muted">${description}</p>` : ''}
           ${hbar(
-            [{ label: L('Asked for by', 'Angefragt von'), value: f.requestedBy.size, note: L('parties', 'Beteiligten'), href: route('search', { asks: id }) }],
+            [{ label: L('Asked for by', 'Angefragt von'), value: f.requestedBy, note: L('parties', 'Beteiligten'), href: route('search', { asks: id }) }],
             { max: verifiers },
           )}
           <dl class="facts">
             <dt>${L('Intended uses', 'Beabsichtigte Verwendungen')}</dt><dd>${fmt(f.uses)}</dd>
-            <dt>${L('Issued by', 'Ausgestellt von')}</dt><dd>${f.providedBy.size ? issuers(f.providedBy) : L('no registered party', 'keinem registrierten Beteiligten')}</dd>
-            <dt>${L('Formats', 'Formate')}</dt><dd>${formatsOf(id).join(', ')} · ${plural(f.types.size, L('type', 'Typ'), L('types', 'Typen'))}</dd>
+            <dt>${L('Issued by', 'Ausgestellt von')}</dt><dd>${f.providedBy ? partyLinks(f.issuers, issuersHref(id)) : L('no registered party', 'keinem registrierten Beteiligten')}</dd>
+            <dt>${L('Formats', 'Formate')}</dt><dd>${formats(f.formats)} · ${plural(f.types, L('type', 'Typ'), L('types', 'Typen'))}</dd>
           </dl>
-          ${top.length ? html`<p class="sub">${L('Most requested fields', 'Am häufigsten angefragte Felder')}</p>${claimChips(a, top.map((c) => c.key))}` : ''}
+          ${f.topFields.length ? html`<p class="sub">${L('Most requested fields', 'Am häufigsten angefragte Felder')}</p>${claimChips(v, f.topFields)}` : ''}
         </article>`;
       })}</div>
     </section>
@@ -54,72 +64,83 @@ export function credentialsPage(a: Analytics): Html {
         ? dataTable({
             head: [L('Credential', 'Nachweis'), L('Issued by', 'Ausgestellt von'), L('Formats', 'Formate'), L('Types', 'Typen')],
             rows: unrequested.map((f) => [
-              html`<a href="${familyHref(f.family.id)}">${a.familyLabel(f.family.id)}</a>`,
-              html`${issuers(f.providedBy)}`,
-              formatsOf(f.family.id).join(', '),
-              f.types.size,
+              html`<a href="${familyHref(f.id)}">${v.familyLabel(f.id)}</a>`,
+              partyLinks(f.issuers, issuersHref(f.id)),
+              formats(f.formats),
+              f.types,
             ]),
           })
         : html`<p class="empty">${L('None', 'Keine')}</p>`}
     </section>`;
 }
 
-export function credentialPage(a: Analytics, id: string): Html {
-  const stats = a.families.get(id);
-  if (!stats) return notFound(L('This credential', 'Dieser Nachweis'));
-  const label = a.familyLabel(id);
-  const uses = a.usesOfFamily(id);
-  const claims = a.claimStats(id);
-  const others = a
-    .familiesByDemand()
-    .filter((f) => f.family.id !== id)
-    .map((f) => ({ id: f.family.id, label: a.familyLabel(f.family.id), n: a.partiesWith([id, f.family.id], 'family').size }))
-    .filter((x) => x.n > 0);
-  const byCategory = [...CATEGORIES, OTHER_CATEGORY]
-    .map((c) => ({ id: c.id, uses: uses.filter((u) => u.use.categories.includes(c.id)) }))
-    .filter((x) => x.uses.length > 0)
-    .sort((x, y) => y.uses.length - x.uses.length);
-  const providers = [...stats.providedBy].map((rid) => a.rp(rid)!);
+/** Who asks for the credential and what for. */
+const purposeItems = (v: Vocabulary, id: string, uses: UseView[]) =>
+  html`${uses.map(
+    (u) => html`<li>
+                  <p><strong>${rpLink(u.party)}</strong>: ${pick(u.purpose)}</p>
+                  ${claimChips(v, u.credentials.filter((c) => c.family === id).flatMap((c) => c.claims))}
+                </li>`,
+  )}`;
+
+/** The rest of a purpose category; the button is called `purposes:<category>`. */
+const morePurposes: MoreList<UseView> = {
+  load: (api, { id }, category, slice) => api.uses({ family: id, category }, slice),
+  items: (v, items, { id }) => purposeItems(v, id, items),
+};
+
+export const credentialPage: PageModule<Received<CredentialStats> | null> = {
+  section: 'credentials',
+  load: (api, { id }) => orNull(api.credential(id)),
+  title: (v, _answer, { id }) => v.familyLabel(id),
+  render: (v, answer) => (answer ? credential(v, answer) : notFound(L('This credential', 'Dieser Nachweis'))),
+  lists: { purposes: morePurposes },
+};
+
+function credential(v: Vocabulary, { data, meta }: Received<CredentialStats>): Html {
+  const { id, requestedBy, uses, providedBy, fields } = data;
+  const label = v.familyLabel(id);
+  const together = data.together.map((x) => ({ ...x, label: v.familyLabel(x.id) }));
 
   return html`
-    ${pageHeader(label, a.familyDescription(id))}
+    ${pageHeader(label, v.familyDescription(id))}
     ${statTiles([
-      { label: L('Requested by', 'Angefragt von'), value: stats.requestedBy.size, note: L('relying parties', 'vertrauenden Beteiligten'), href: route('search', { asks: id }) },
-      { label: L('Intended uses', 'Beabsichtigte Verwendungen'), value: stats.uses },
-      { label: L('Issued by', 'Ausgestellt von'), value: stats.providedBy.size, note: L('registered parties', 'registrierten Beteiligten'), href: stats.providedBy.size ? route('search', { issues: id }) : undefined },
+      { label: L('Requested by', 'Angefragt von'), value: requestedBy, note: L('relying parties', 'vertrauenden Beteiligten'), href: route('search', { asks: id }) },
+      { label: L('Intended uses', 'Beabsichtigte Verwendungen'), value: uses },
+      { label: L('Issued by', 'Ausgestellt von'), value: providedBy, note: L('registered parties', 'registrierten Beteiligten'), href: providedBy ? issuersHref(id) : undefined },
     ])}
     <section class="card">
       <h2>${L('Types', 'Typen')}</h2>
       ${dataTable({
         head: [L('Type', 'Typ'), L('Formats', 'Formate'), L('Requested', 'Angefragt'), L('Issued', 'Ausgestellt')],
-        rows: [...stats.types.entries()].map(([t, s]) => [html`<code>${t}</code>`, [...s.formats].map(formatLabel).join(', '), s.requested, s.provided]),
+        rows: data.types.map((t) => [html`<code>${t.type}</code>`, formats(t.formats), t.requested, t.provided]),
       })}
-      ${providers.length
-        ? html`<p>${L('Issued by', 'Ausgestellt von')} ${providers.map((p, i) => html`${i ? ', ' : ''}${rpLink(p)}`)}.</p>`
+      ${providedBy
+        ? html`<p>${L('Issued by', 'Ausgestellt von')} ${partyLinks(data.issuers, issuersHref(id))}.</p>`
         : html`<p class="muted">${L('No registered party declares that it issues this credential.', 'Kein registrierter Beteiligter gibt an, diesen Nachweis auszustellen.')}</p>`}
     </section>
-    ${uses.length === 0
+    ${uses === 0
       ? ''
       : html`<div class="grid-2">
           ${figure(
             L('Requested fields', 'Angefragte Felder'),
             L(`Relying parties asking for each field of the ${label}`, `Vertrauende Beteiligte, die das jeweilige Feld des Nachweises „${label}“ anfragen`),
             hbar(
-              claims.slice(0, 25).map((c) => ({
-                label: a.claimLabel(c.key),
-                code: c.path,
-                value: c.rps.size,
+              fields.slice(0, 25).map((c) => ({
+                label: v.claimLabel(c.key),
+                code: v.claimPath(c.key),
+                value: c.parties,
                 href: claimHref(c.key),
                 tip: L(
-                  `${a.claimLabel(c.key)}: ${fmt(c.rps.size)} of ${fmt(stats.requestedBy.size)} parties, ${fmt(c.uses)} intended uses`,
-                  `${a.claimLabel(c.key)}: ${fmt(c.rps.size)} von ${fmt(stats.requestedBy.size)} Beteiligten, ${fmt(c.uses)} beabsichtigte Verwendungen`,
+                  `${v.claimLabel(c.key)}: ${fmt(c.parties)} of ${fmt(requestedBy)} parties, ${fmt(c.uses)} intended uses`,
+                  `${v.claimLabel(c.key)}: ${fmt(c.parties)} von ${fmt(requestedBy)} Beteiligten, ${fmt(c.uses)} beabsichtigte Verwendungen`,
                 ),
               })),
-              { max: stats.requestedBy.size },
+              { max: requestedBy },
             ),
             {
               head: [L('Field', 'Feld'), L('Parties', 'Beteiligte'), L('Intended uses', 'Beabsichtigte Verwendungen')],
-              rows: claims.map((c) => [claimName(a, c.key), c.rps.size, c.uses]),
+              rows: fields.map((c) => [claimName(v, c.key), c.parties, c.uses]),
             },
           )}
           ${figure(
@@ -129,18 +150,18 @@ export function credentialPage(a: Analytics, id: string): Html {
               'Beteiligte, die daneben einen anderen Nachweis nennen. Das Register kann nicht ausdrücken, ob sie zusammen nötig sind oder Alternativen.',
             ),
             hbar(
-              others.map((x) => ({
+              together.map((x) => ({
                 label: x.label,
-                value: x.n,
+                value: x.parties,
                 href: familyHref(x.id),
                 tip: L(
-                  `${x.label}: named next to it by ${fmt(x.n)} of ${fmt(stats.requestedBy.size)} parties (${pct(x.n / stats.requestedBy.size)})`,
-                  `${x.label}: daneben genannt von ${fmt(x.n)} von ${fmt(stats.requestedBy.size)} Beteiligten (${pct(x.n / stats.requestedBy.size)})`,
+                  `${x.label}: named next to it by ${fmt(x.parties)} of ${fmt(requestedBy)} parties (${pct(x.parties / requestedBy)})`,
+                  `${x.label}: daneben genannt von ${fmt(x.parties)} von ${fmt(requestedBy)} Beteiligten (${pct(x.parties / requestedBy)})`,
                 ),
               })),
-              { max: stats.requestedBy.size },
+              { max: requestedBy },
             ),
-            { head: [L('Credential', 'Nachweis'), L('Parties', 'Beteiligte')], rows: others.map((x) => [x.label, x.n]) },
+            { head: [L('Credential', 'Nachweis'), L('Parties', 'Beteiligte')], rows: together.map((x) => [x.label, x.parties]) },
           )}
         </div>
         <section class="card">
@@ -149,15 +170,10 @@ export function credentialPage(a: Analytics, id: string): Html {
             'Grouped by keyword. A purpose that fits several groups is shown in each.',
             'Nach Stichwörtern gruppiert. Ein Zweck, der zu mehreren Gruppen passt, steht in jeder.',
           )}</p>
-          ${byCategory.map(
-            ({ id: cat, uses: list }) => html`<details class="card purpose-group" open>
-              <summary><h3>${catLabel(cat)} <span class="count">${list.length}</span></h3></summary>
-              <ul class="purpose-list">${list.map(
-                (u) => html`<li>
-                  <p><strong>${rpLink(u.rp)}</strong>: ${pick(u.use.purpose)}</p>
-                  ${claimChips(a, u.use.credentials.filter((cr) => cr.family === id).flatMap((cr) => cr.claims.map((cl) => cl.key)))}
-                </li>`,
-              )}</ul>
+          ${data.purposes.map(
+            ({ category, uses: page }) => html`<details class="card purpose-group" open>
+              <summary><h3>${v.categoryLabel(category)} <span class="count">${page.total}</span></h3></summary>
+              <ul class="purpose-list">${purposeItems(v, id, page.items)}</ul>${moreButton(`purposes:${category}`, page, meta.state)}
             </details>`,
           )}
         </section>`}`;

@@ -1,26 +1,24 @@
-import { type Analytics, rolesOf } from '../lib/analytics.ts';
-import { revokedBy } from '../lib/history.ts';
+import { type Received, orNull } from '../lib/api.ts';
+import type { Party } from '../lib/contract.ts';
+import type { Vocabulary } from '../lib/vocabulary.ts';
 import { dataTable } from '../ui/charts.ts';
 import { type Html, L, date, extLink, fmt, html, pick, plural, preferredLang, route } from '../ui/dom.ts';
 import { certKindLabel, familyHref, formatLabel, notFound, pageHeader, roleLabel, statusLabel, useCard } from '../ui/parts.ts';
+import type { PageModule } from './page.ts';
 
 /** With a field, the page marks it in the intended uses that ask for it. */
-export function rpPage(a: Analytics, id: string, field?: string): Html {
-  const rp = a.rp(id);
-  if (!rp) return notFound(L('This relying party', 'Dieser vertrauende Beteiligte'));
+function partyPage(v: Vocabulary, { data: rp, meta }: Received<Party>, field?: string): Html {
   const other = preferredLang() === 'de' ? rp.description.en : rp.description.de;
   const otherLang = other && other !== pick(rp.description) ? other : undefined;
   const certs = [...rp.certificates].sort((x, y) => y.validFrom.localeCompare(x.validFrom));
   const certForUse = new Map(rp.certificates.filter((c) => c.intendedUseId).map((c) => [c.intendedUseId!, c]));
   const valid = certs.filter((c) => c.status === 'valid').length;
-  const { syncedAt } = a.register;
-  const revoked = certs.filter((c) => revokedBy(c, syncedAt)).length;
-  const scheduled = certs.filter((c) => c.revokedAt && !revokedBy(c, syncedAt)).length;
+  // The register also gives revocation dates that lie ahead of its state, for certificates it still lists as valid.
+  const isRevoked = (c: { revokedAt: string | null }) => !!c.revokedAt && c.revokedAt <= meta.hubSyncedAt;
+  const revoked = certs.filter(isRevoked).length;
+  const scheduled = certs.filter((c) => c.revokedAt && !isRevoked(c)).length;
   // The role and sector badges open the parties that share them; the search's role filter has a value for each exact role.
-  const role = rolesOf(rp);
-  const roleParam = { verifier: 'verifier-only', issuer: 'issuer-only', both: 'both', none: 'none' }[role];
-  const sameRole = a.rps.filter((r) => rolesOf(r) === role).length;
-  const sameSector = a.rps.filter((r) => r.isPublic === rp.isPublic).length;
+  const roleParam = { verifier: 'verifier-only', issuer: 'issuer-only', both: 'both', none: 'none' }[rp.role];
   const badgeLink = (label: string, href: string, n: number) => {
     const tip = L(`${plural(n, 'organisation', 'organisations')} in the register`, `${plural(n, 'Organisation', 'Organisationen')} im Register`);
     return html`<a class="badge" href="${href}" data-tip="${tip}" aria-label="${label}: ${tip}">${label}</a>`;
@@ -31,8 +29,8 @@ export function rpPage(a: Analytics, id: string, field?: string): Html {
       rp.name,
       pick(rp.description) || undefined,
       html`<p class="badges">
-      ${badgeLink(roleLabel(role), route('search', { role: roleParam }), sameRole)}
-      ${badgeLink(rp.isPublic ? L('Public sector', 'Öffentliche Stelle') : L('Private', 'Privat'), route('search', { sector: rp.isPublic ? 'public' : 'private' }), sameSector)}
+      ${badgeLink(roleLabel(rp.role), route('search', { role: roleParam }), rp.sameRole)}
+      ${badgeLink(rp.isPublic ? L('Public sector', 'Öffentliche Stelle') : L('Private', 'Privat'), route('search', { sector: rp.isPublic ? 'public' : 'private' }), rp.sameSector)}
       <span class="badge">${rp.country}</span>
       <span class="badge">${L('Status', 'Status')}: ${statusLabel(rp.status)}</span>
       ${rp.entitlements.map((e) => html`<span class="badge" title="${L('ETSI TS 119 475 entitlement', 'Berechtigung nach ETSI TS 119 475')}">${e.replace(/_/g, ' ')}</span>`)}
@@ -76,12 +74,12 @@ export function rpPage(a: Analytics, id: string, field?: string): Html {
               const cert = certForUse.get(u.id);
               const note = !cert
                 ? ''
-                : cert.revokedAt && !revokedBy(cert, syncedAt)
+                : cert.revokedAt && !isRevoked(cert)
                   ? L(`Registration certificate ${statusLabel(cert.status)}, revocation scheduled for ${date(cert.revokedAt)}`, `Registrierungszertifikat ${statusLabel(cert.status)}, Widerruf für den ${date(cert.revokedAt)} angekündigt`)
                 : cert.revokedAt
                   ? L(`Registration certificate revoked on ${date(cert.revokedAt)}`, `Registrierungszertifikat am ${date(cert.revokedAt)} widerrufen`)
                   : L(`Registration certificate ${statusLabel(cert.status)}, valid until ${date(cert.validUntil)}`, `Registrierungszertifikat ${statusLabel(cert.status)}, gültig bis ${date(cert.validUntil)}`);
-              return html`<div>${useCard(a, rp, u, { highlight: field })}${note ? html`<p class="muted small">${note}</p>` : ''}</div>`;
+              return html`<div>${useCard(v, u, { highlight: field })}${note ? html`<p class="muted small">${note}</p>` : ''}</div>`;
             })}</div>`}
     </section>
     <section class="card">
@@ -91,7 +89,7 @@ export function rpPage(a: Analytics, id: string, field?: string): Html {
         : dataTable({
             head: [L('Credential', 'Nachweis'), L('Format', 'Format'), L('Type', 'Typ'), L('Registered', 'Registriert')],
             rows: rp.provides.map((p) => [
-              html`<a href="${familyHref(p.family)}">${a.familyLabel(p.family)}</a>`,
+              html`<a href="${familyHref(p.family)}">${v.familyLabel(p.family)}</a>`,
               formatLabel(p.format),
               html`<code>${p.type}</code>`,
               date(p.createdAt),
@@ -109,10 +107,17 @@ export function rpPage(a: Analytics, id: string, field?: string): Html {
               statusLabel(c.status),
               date(c.validFrom),
               date(c.validUntil),
-              !c.revokedAt ? '–' : revokedBy(c, syncedAt) ? date(c.revokedAt) : L(`${date(c.revokedAt)} (scheduled)`, `${date(c.revokedAt)} (angekündigt)`),
+              !c.revokedAt ? '–' : isRevoked(c) ? date(c.revokedAt) : L(`${date(c.revokedAt)} (scheduled)`, `${date(c.revokedAt)} (angekündigt)`),
               c.reason ?? '–',
             ]),
           })
         : ''}
     </section>`;
 }
+
+export const rpPage: PageModule<Received<Party> | null> = {
+  section: 'search',
+  load: (api, { id }) => orNull(api.party(id)),
+  title: (_v, answer) => answer?.data.name ?? L('Not found', 'Nicht gefunden'),
+  render: (v, answer, { params }) => (answer ? partyPage(v, answer, params.field) : notFound(L('This relying party', 'Dieser vertrauende Beteiligte'))),
+};

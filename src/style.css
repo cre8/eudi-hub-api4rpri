@@ -323,6 +323,27 @@ main > .loading {
   padding-top: 3rem;
 }
 
+/* The next page takes a while: what still stands there is about to go. Not at once, as that would flicker. */
+main[aria-busy='true'] > :not(.page-head, .search, .loading) {
+  opacity: 0.55;
+  transition: opacity 0.2s 0.4s;
+}
+
+/* The mirror does not answer and older data is shown. Always in the page, so that its text is read aloud. */
+.notice {
+  margin: 0;
+  padding: 0.5rem clamp(1rem, 4vw, 3rem);
+  background: var(--sunken);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: 0.85rem;
+}
+
+.notice:empty {
+  padding: 0;
+  border: 0;
+}
+
 .site-foot {
   padding: 1.5rem clamp(1rem, 4vw, 3rem);
   color: var(--text-2);
@@ -1499,6 +1520,44 @@ td:has(> .num-link) {
 
 .more-link {
   margin: 1rem 0 0;
+  font-size: 0.88rem;
+}
+
+/* Buttons in the content: the rest of a cut list, another try. */
+.button {
+  font: inherit;
+  font-size: 0.88rem;
+  padding: 0.35rem 0.8rem;
+  border: 1px solid var(--axis);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.button:hover {
+  border-color: var(--link);
+  color: var(--link);
+}
+
+.button[aria-disabled='true'] {
+  border-color: var(--border);
+  color: var(--text-3);
+  cursor: progress;
+}
+
+.more {
+  margin: 1rem 0 0;
+}
+
+main > .more {
+  margin: 0;
+}
+
+.more-error {
+  display: block;
+  margin-top: 0.4rem;
+  color: var(--tone-gone);
   font-size: 0.88rem;
 }
 

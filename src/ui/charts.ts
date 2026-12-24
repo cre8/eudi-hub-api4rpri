@@ -34,8 +34,13 @@ export function figure(title: string, subtitle: string | Html | null, chart: Htm
 export function dataTable(t: TableView): Html {
   return html`<div class="table-wrap"><table>
     <thead><tr>${t.head.map((h) => html`<th scope="col">${h}</th>`)}</tr></thead>
-    <tbody>${t.rows.map((r) => html`<tr>${r.map((c, i) => (i === 0 ? html`<th scope="row">${c}</th>` : html`<td class="${typeof c === 'number' ? 'num' : ''}">${c}</td>`))}</tr>`)}</tbody>
+    <tbody>${tableRows(t.rows)}</tbody>
   </table></div>`;
+}
+
+/** The rows alone, for a table that is loaded in parts. */
+export function tableRows(rows: TableView['rows']): Html {
+  return html`${rows.map((r) => html`<tr>${r.map((c, i) => (i === 0 ? html`<th scope="row">${c}</th>` : html`<td class="${typeof c === 'number' ? 'num' : ''}">${c}</td>`))}</tr>`)}`;
 }
 
 /** Ranked rows: label and value on a line, a thin bar below. The largest value is highlighted. */

@@ -1,79 +1,44 @@
-import { type Analytics, rolesOf } from '../lib/analytics.ts';
-import { revokedBy } from '../lib/history.ts';
-import { ecosystemGraph } from '../lib/graph.ts';
+import type { Received } from '../lib/api.ts';
+import type { EcosystemStats } from '../lib/contract.ts';
+import type { Vocabulary } from '../lib/vocabulary.ts';
 import { columns, dataTable, figure, hbar, pairedBars, statTiles } from '../ui/charts.ts';
 import { type Html, L, LH, date, fmt, html, locale, pct, plural, route } from '../ui/dom.ts';
 import { ecosystemChart } from '../ui/graph.ts';
-import { certKindLabel, familyHref, pageHeader, roleLabel, rpLink } from '../ui/parts.ts';
+import { certKindLabel, familyHref, pageHeader, partyLinks, roleLabel, rpLink } from '../ui/parts.ts';
+import type { PageModule } from './page.ts';
 
 const monthLabel = (ym: string, long = false) =>
   new Date(`${ym}-01T00:00:00Z`).toLocaleDateString(locale(), { month: long ? 'long' : 'short', year: long ? 'numeric' : '2-digit', timeZone: 'UTC' });
 
-/** Every month from `from` to `to`, both as YYYY-MM. */
-function monthsBetween(from: string, to: string): string[] {
-  const out: string[] = [];
-  let [y, m] = from.split('-').map(Number) as [number, number];
-  while (`${y}-${String(m).padStart(2, '0')}` <= to) {
-    out.push(`${y}-${String(m).padStart(2, '0')}`);
-    if (++m > 12) (m = 1), y++;
-  }
-  return out;
-}
+type FamilyRow = EcosystemStats['families'][number];
+type CertificateKind = EcosystemStats['certificates']['kinds'][number];
 
-export function ecosystemPage(a: Analytics): Html {
-  const families = a.familiesByDemand();
-  const demandOnly = families.filter((f) => f.requestedBy.size > 0 && f.providedBy.size === 0);
-  const supplyOnly = families.filter((f) => f.providedBy.size > 0 && f.requestedBy.size === 0);
-  const graph = ecosystemGraph(a);
-  const partyList = (ids: Iterable<string>) => html`${[...ids].map((id, i) => html`${i ? ', ' : ''}${rpLink(a.rp(id)!)}`)}`;
+const issuersOf = (f: FamilyRow) => partyLinks(f.issuers, route('search', { issues: f.id }));
+const askersOf = (f: FamilyRow) => partyLinks(f.askers, route('search', { asks: f.id }));
+
+const certTile = ({ kind, total, valid, revoked }: CertificateKind) => ({
+  label: L(`${certKindLabel(kind)}s, valid`, `${certKindLabel(kind)}e, gültig`),
+  value: valid,
+  note: L(
+    `${fmt(revoked)} of ${fmt(total)} issued were revoked (${pct(revoked / Math.max(1, total))})`,
+    `${fmt(revoked)} von ${fmt(total)} ausgestellten wurden widerrufen (${pct(revoked / Math.max(1, total))})`,
+  ),
+});
+
+function page(v: Vocabulary, stats: EcosystemStats): Html {
+  const { families, authorities, roles, mismatched, certificates } = stats;
+  const { unlinked } = stats.graph;
+  const { revoked, unspecified, reasons, firstExpiry, expiring } = certificates;
+  const demandOnly = families.filter((f) => f.requestedBy > 0 && f.providedBy === 0);
+  const supplyOnly = families.filter((f) => f.providedBy > 0 && f.requestedBy === 0);
   const none = L('None given', 'Keine angegeben');
 
-  const authorities = new Map<string, number>();
-  for (const rp of a.rps) authorities.set(rp.authority?.name ?? '', (authorities.get(rp.authority?.name ?? '') ?? 0) + 1);
-  const authorityRows = [...authorities.entries()].sort((x, y) => y[1] - x[1]);
-
-  const roleKeys = ['verifier', 'both', 'issuer', 'none'] as const;
-  const roleRows = roleKeys.map((r) => ({
-    r,
-    pub: a.rps.filter((rp) => rp.isPublic && rolesOf(rp) === r).length,
-    priv: a.rps.filter((rp) => !rp.isPublic && rolesOf(rp) === r).length,
-  }));
-  const mismatched = a.rps.filter((rp) => rp.entitlements.some((e) => /EAA_Provider|PID_Provider/.test(e)) !== rp.roles.issuer).length;
-
-  const certs = a.rps.flatMap((rp) => rp.certificates.map((c) => ({ rp, c })));
-  const valid = certs.filter(({ c }) => c.status === 'valid');
-  const revoked = certs.filter(({ c }) => revokedBy(c, a.register.syncedAt));
-  const soon = new Date(new Date(a.register.syncedAt).getTime() + 90 * 864e5).toISOString();
-  const expiring = valid.filter(({ c }) => c.validUntil <= soon).sort((x, y) => x.c.validUntil.localeCompare(y.c.validUntil));
-  const reasons = new Map<string, number>();
-  for (const { c } of revoked) reasons.set(c.reason ?? '–', (reasons.get(c.reason ?? '–') ?? 0) + 1);
-  const unspecified = revoked.filter(({ c }) => !c.reason || c.reason === 'unspecified').length;
-
   // When the valid certificates run out, month by month.
-  const lastExpiry = valid.map(({ c }) => c.validUntil.slice(0, 7)).sort().at(-1);
-  const months = lastExpiry ? monthsBetween(a.register.syncedAt.slice(0, 7), lastExpiry) : [];
-  const expiry = months.map((ym) => {
-    const value = valid.filter(({ c }) => c.validUntil.slice(0, 7) === ym).length;
-    return {
-      label: monthLabel(ym),
-      value,
-      tip: L(`${monthLabel(ym, true)}: ${plural(value, 'valid certificate expires', 'valid certificates expire')}`, `${monthLabel(ym, true)}: ${plural(value, 'gültiges Zertifikat läuft ab', 'gültige Zertifikate laufen ab')}`),
-    };
-  });
-  const firstExpiry = valid.map(({ c }) => c.validUntil).sort()[0];
-
-  const certTile = (kind: string) => {
-    const list = certs.filter(({ c }) => c.kind === kind);
-    const gone = list.filter(({ c }) => revokedBy(c, a.register.syncedAt)).length;
-    return {
-      label: L(`${certKindLabel(kind)}s, valid`, `${certKindLabel(kind)}e, gültig`),
-      value: list.filter(({ c }) => c.status === 'valid').length,
-      note: L(
-        `${fmt(gone)} of ${fmt(list.length)} issued were revoked (${pct(gone / Math.max(1, list.length))})`,
-        `${fmt(gone)} von ${fmt(list.length)} ausgestellten wurden widerrufen (${pct(gone / Math.max(1, list.length))})`,
-      ),
-    };
-  };
+  const expiry = certificates.expiry.map(({ month, certificates: n }) => ({
+    label: monthLabel(month),
+    value: n,
+    tip: L(`${monthLabel(month, true)}: ${plural(n, 'valid certificate expires', 'valid certificates expire')}`, `${monthLabel(month, true)}: ${plural(n, 'gültiges Zertifikat läuft ab', 'gültige Zertifikate laufen ab')}`),
+  }));
 
   return html`
     ${pageHeader(
@@ -91,27 +56,27 @@ export function ecosystemPage(a: Analytics): Html {
       ),
       pairedBars(
         families.map((f) => ({
-          label: a.familyLabel(f.family.id),
-          href: familyHref(f.family.id),
-          a: f.providedBy.size,
-          b: f.requestedBy.size,
-          hrefA: route('search', { issues: f.family.id }),
-          hrefB: route('search', { asks: f.family.id }),
-          tipA: L(`${a.familyLabel(f.family.id)}: issued by ${fmt(f.providedBy.size)} parties`, `${a.familyLabel(f.family.id)}: ausgestellt von ${fmt(f.providedBy.size)} Beteiligten`),
+          label: v.familyLabel(f.id),
+          href: familyHref(f.id),
+          a: f.providedBy,
+          b: f.requestedBy,
+          hrefA: route('search', { issues: f.id }),
+          hrefB: route('search', { asks: f.id }),
+          tipA: L(`${v.familyLabel(f.id)}: issued by ${fmt(f.providedBy)} parties`, `${v.familyLabel(f.id)}: ausgestellt von ${fmt(f.providedBy)} Beteiligten`),
           tipB: L(
-            `${a.familyLabel(f.family.id)}: asked for by ${fmt(f.requestedBy.size)} parties in ${fmt(f.uses)} intended uses`,
-            `${a.familyLabel(f.family.id)}: angefragt von ${fmt(f.requestedBy.size)} Beteiligten in ${fmt(f.uses)} beabsichtigten Verwendungen`,
+            `${v.familyLabel(f.id)}: asked for by ${fmt(f.requestedBy)} parties in ${fmt(f.uses)} intended uses`,
+            `${v.familyLabel(f.id)}: angefragt von ${fmt(f.requestedBy)} Beteiligten in ${fmt(f.uses)} beabsichtigten Verwendungen`,
           ),
           tip: L(
-            `${a.familyLabel(f.family.id)}: issued by ${fmt(f.providedBy.size)}, asked for by ${fmt(f.requestedBy.size)} parties in ${fmt(f.uses)} intended uses`,
-            `${a.familyLabel(f.family.id)}: ausgestellt von ${fmt(f.providedBy.size)}, angefragt von ${fmt(f.requestedBy.size)} Beteiligten in ${fmt(f.uses)} beabsichtigten Verwendungen`,
+            `${v.familyLabel(f.id)}: issued by ${fmt(f.providedBy)}, asked for by ${fmt(f.requestedBy)} parties in ${fmt(f.uses)} intended uses`,
+            `${v.familyLabel(f.id)}: ausgestellt von ${fmt(f.providedBy)}, angefragt von ${fmt(f.requestedBy)} Beteiligten in ${fmt(f.uses)} beabsichtigten Verwendungen`,
           ),
         })),
         { a: L('Issued by', 'Ausgestellt von'), b: L('Asked for by', 'Angefragt von') },
       ),
       {
         head: [L('Credential', 'Nachweis'), L('Issued by', 'Ausgestellt von'), L('Requested by', 'Angefragt von'), L('Intended uses', 'Beabsichtigte Verwendungen')],
-        rows: families.map((f) => [html`<a href="${familyHref(f.family.id)}">${a.familyLabel(f.family.id)}</a>`, f.providedBy.size, f.requestedBy.size, f.uses]),
+        rows: families.map((f) => [html`<a href="${familyHref(f.id)}">${v.familyLabel(f.id)}</a>`, f.providedBy, f.requestedBy, f.uses]),
       },
     )}
     ${figure(
@@ -120,15 +85,15 @@ export function ecosystemPage(a: Analytics): Html {
         'Each line connects a party with a credential it declares to issue or to ask for. A party that does both is on both sides. Point at a name to follow its connections.',
         'Jede Linie verbindet einen Beteiligten mit einem Nachweis, den er auszustellen oder anzufragen angibt. Wer beides tut, steht auf beiden Seiten. Zeigen Sie auf einen Namen, um seinen Verbindungen zu folgen.',
       ),
-      html`${ecosystemChart(a, graph)}${graph.unlinked.length
-        ? html`<p class="small muted after-chart">${plural(graph.unlinked.length, L('party names', 'Beteiligter nennt'), L('parties name', 'Beteiligte nennen'))} ${L('no credential and', 'keinen Nachweis und')} ${graph.unlinked.length === 1 ? L('is', 'fehlt') : L('are', 'fehlen')} ${L('not shown', 'hier')}: ${partyList(graph.unlinked)}</p>`
+      html`${ecosystemChart(v, stats)}${unlinked.total
+        ? html`<p class="small muted after-chart">${plural(unlinked.total, L('party names', 'Beteiligter nennt'), L('parties name', 'Beteiligte nennen'))} ${L('no credential and', 'keinen Nachweis und')} ${unlinked.total === 1 ? L('is', 'fehlt') : L('are', 'fehlen')} ${L('not shown', 'hier')}: ${partyLinks(unlinked, route('search', { role: 'none' }))}</p>`
         : ''}`,
       {
         head: [L('Credential', 'Nachweis'), L('Issued by', 'Ausgestellt von'), L('Requested by', 'Angefragt von')],
         rows: families.map((f) => [
-          html`<a href="${familyHref(f.family.id)}">${a.familyLabel(f.family.id)}</a>`,
-          f.providedBy.size ? partyList(f.providedBy) : '–',
-          f.requestedBy.size ? partyList(f.requestedBy) : '–',
+          html`<a href="${familyHref(f.id)}">${v.familyLabel(f.id)}</a>`,
+          f.providedBy ? issuersOf(f) : '–',
+          f.requestedBy ? askersOf(f) : '–',
         ]),
       },
     )}
@@ -140,7 +105,7 @@ export function ecosystemPage(a: Analytics): Html {
           'Nachweise, die angefragt werden, die aber kein Beteiligter in diesem Register auszustellen angibt. Ihre Aussteller können anderswo registriert sein, etwa PID-Anbieter.',
         )}</p>
         ${demandOnly.length
-          ? html`<ul>${demandOnly.map((f) => html`<li><a href="${familyHref(f.family.id)}">${a.familyLabel(f.family.id)}</a>: ${fmt(f.requestedBy.size)} ${L('parties', 'Beteiligte')}</li>`)}</ul>`
+          ? html`<ul>${demandOnly.map((f) => html`<li><a href="${familyHref(f.id)}">${v.familyLabel(f.id)}</a>: ${fmt(f.requestedBy)} ${L('parties', 'Beteiligte')}</li>`)}</ul>`
           : html`<p class="empty">${L('None', 'Keine')}</p>`}
       </section>
       <section class="card">
@@ -151,7 +116,7 @@ export function ecosystemPage(a: Analytics): Html {
         )}</p>
         ${supplyOnly.length
           ? html`<ul>${supplyOnly.map(
-              (f) => html`<li><a href="${familyHref(f.family.id)}">${a.familyLabel(f.family.id)}</a>: ${L('issued by', 'ausgestellt von')} ${partyList(f.providedBy)}</li>`,
+              (f) => html`<li><a href="${familyHref(f.id)}">${v.familyLabel(f.id)}</a>: ${L('issued by', 'ausgestellt von')} ${issuersOf(f)}</li>`,
             )}</ul>`
           : html`<p class="empty">${L('None', 'Keine')}</p>`}
       </section>
@@ -163,14 +128,14 @@ export function ecosystemPage(a: Analytics): Html {
           'The supervisory authority each party names; in Germany mostly the authority of its federal state',
           'Die Aufsichtsbehörde, die jeder Beteiligte nennt; in Deutschland meist die seines Bundeslands',
         ),
-        hbar(authorityRows.map(([name, n]) => ({ label: name || none, value: n, href: name ? route('search', { authority: name }) : undefined }))),
-        { head: [L('Authority', 'Behörde'), L('Parties', 'Beteiligte')], rows: authorityRows.map(([n, v]) => [n || none, v]) },
+        hbar(authorities.map(({ name, parties }) => ({ label: name ?? none, value: parties, href: name ? route('search', { authority: name }) : undefined }))),
+        { head: [L('Authority', 'Behörde'), L('Parties', 'Beteiligte')], rows: authorities.map(({ name, parties }) => [name ?? none, parties]) },
       )}
       <section class="card">
         <h2>${L('Roles by sector', 'Rollen nach Sektor')}</h2>
         ${dataTable({
           head: [L('Role', 'Rolle'), L('Public sector', 'Öffentliche Stellen'), L('Private', 'Privat'), L('Total', 'Gesamt')],
-          rows: roleRows.map(({ r, pub, priv }) => [html`<a href="${route('search', { role: r })}">${roleLabel(r)}</a>`, pub, priv, pub + priv]),
+          rows: roles.map((r) => [html`<a href="${route('search', { role: r.role })}">${roleLabel(r.role)}</a>`, r.public, r.private, r.public + r.private]),
         })}
         <h3>${L('Entitlement and declaration differ', 'Berechtigung und Angabe weichen ab')}</h3>
         <p>${LH(
@@ -182,12 +147,11 @@ export function ecosystemPage(a: Analytics): Html {
     <section class="card">
       <h2>${L('Certificates', 'Zertifikate')}</h2>
       ${statTiles([
-        certTile('registration_certificate'),
-        certTile('access_certificate'),
+        ...certificates.kinds.map(certTile),
         {
           label: L('Revoked without a stated reason', 'Ohne genannten Grund widerrufen'),
           value: unspecified,
-          note: L(`of ${plural(revoked.length, 'revocation', 'revocations')} (${pct(unspecified / Math.max(1, revoked.length))})`, `von ${plural(revoked.length, 'Widerruf', 'Widerrufen')} (${pct(unspecified / Math.max(1, revoked.length))})`),
+          note: L(`of ${plural(revoked, 'revocation', 'revocations')} (${pct(unspecified / Math.max(1, revoked))})`, `von ${plural(revoked, 'Widerruf', 'Widerrufen')} (${pct(unspecified / Math.max(1, revoked))})`),
         },
       ])}
       <h3>${L('When the valid certificates expire', 'Wann die gültigen Zertifikate ablaufen')}</h3>
@@ -198,12 +162,24 @@ export function ecosystemPage(a: Analytics): Html {
       ${columns(expiry, { height: 180 })}
       <h3>${L('Revocation reasons', 'Widerrufsgründe')}</h3>
       <p class="sub">${L('As stated in the register, both kinds of certificate', 'Wie im Register angegeben, beide Zertifikatsarten')}</p>
-      <div class="narrow-chart">${hbar([...reasons.entries()].sort((x, y) => y[1] - x[1]).map(([r, n]) => ({ label: r, value: n })))}</div>
-      ${expiring.length
+      <div class="narrow-chart">${hbar(reasons.map((r) => ({ label: r.reason, value: r.certificates })))}</div>
+      ${expiring.total
         ? html`<h3>${L('Expiring within 90 days', 'Laufen in 90 Tagen ab')}</h3>${dataTable({
             head: [L('Party', 'Beteiligter'), L('Kind', 'Art'), L('Valid until', 'Gültig bis')],
-            rows: expiring.map(({ rp, c }) => [rpLink(rp), certKindLabel(c.kind), date(c.validUntil)]),
-          })}`
+            rows: expiring.items.map((c) => [rpLink(c.party), certKindLabel(c.kind), date(c.validUntil)]),
+          })}${expiring.total > expiring.items.length
+            ? html`<p class="small muted after-chart">${L(
+                `The ${fmt(expiring.items.length)} of ${fmt(expiring.total)} certificates that expire first.`,
+                `Die ${fmt(expiring.items.length)} von ${fmt(expiring.total)} Zertifikaten, die zuerst ablaufen.`,
+              )}</p>`
+            : ''}`
         : ''}
     </section>`;
 }
+
+export const ecosystemPage: PageModule<Received<EcosystemStats>> = {
+  section: 'ecosystem',
+  load: (api) => api.ecosystem(),
+  title: () => L('Ecosystem', 'Ökosystem'),
+  render: (v, { data }) => page(v, data),
+};
