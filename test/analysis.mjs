@@ -29,8 +29,10 @@ const { cleanType, familyOf } = require('../dist/analysis/aliases.js');
 const { Analytics } = require('../dist/analysis/analytics.js');
 const { categorize } = require('../dist/analysis/categories.js');
 const { childrenOf, expandClaims, fieldCount, fieldGroup, fieldLabel } = require('../dist/analysis/fields.js');
-const { RegisterHistory, registerEvents, revokedBy } = require('../dist/analysis/history.js');
+const { RegisterHistory, detailChanges, registerEvents, revokedBy } = require('../dist/analysis/history.js');
 const { parseClaim } = require('../dist/analysis/normalize.js');
+const { changes, partiesChangedIn } = require('../dist/analysis/changes.js');
+const { csv } = require('../dist/analysis/csv.js');
 const { SearchIndex } = require('../dist/analysis/search.js');
 const { ecosystem, overview } = require('../dist/analysis/stats.js');
 
@@ -257,7 +259,8 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'api4rpri-analysis-'));
   // Status changes of a party and of a use.
   const A3 = { ...A2, status: 'suspended', intendedUses: [use('a1', { purpose: text('New purpose'), status: 'suspended' })] };
   s = await day('2026-03-05', wrp(1, A3), wrp(2), wrp(3), wrp(4));
-  same('status changes', snapshotEvents(s, '2026-03-05'), [['rp-status', 'id-1', 'active → suspended'], ['use-status', 'id-1', '"New purpose": valid → suspended']]);
+  same('status changes', snapshotEvents(s, '2026-03-05'), [['rp-status', 'id-1', 'active → suspended'], ['use-status', 'id-1', '"New purpose": valid → suspended'], ['rp-changed', 'id-2', 'name']]);
+  same('... and what is different about a party', s.events.find((e) => e.kind === 'rp-changed').changes, [{ detail: 'name', removed: ['Party 2 renamed'], added: ['Party 2'] }]);
   check('a suspended party is still in the register', s.a.rp('id-1')?.status === 'suspended');
 
   // One announcement is withdrawn; the other takes effect.
@@ -286,7 +289,7 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'api4rpri-analysis-'));
   const toldBefore = told();
   s = await day('2026-03-13', moved, wrp(2), wrp(3), wrp(4));
   check('the registration under the old wrpId is cancelled', service.log.upTo(service.log.head).filter((e) => e.published_at === read('2026-03-13')).map((e) => e.wrp_id).join() === 'DP:AT-du-1,DP:DE-du-1');
-  same('a party that moves to another wrpId stays one party, with its certificates', [snapshotEvents(s, '2026-03-13'), told(), s.a.rp('id-1').country], [[], toldBefore, 'AT']);
+  same('a party that moves to another wrpId stays one party, with its certificates', [snapshotEvents(s, '2026-03-13'), told(), s.a.rp('id-1').country], [[['rp-changed', 'id-1', 'country']], toldBefore, 'AT']);
   s = await day('2026-03-14', { ...moved, status: 'active' }, wrp(2), wrp(3), wrp(4));
   same('... and its changes go on', snapshotEvents(s, '2026-03-14'), [['rp-status', 'id-1', 'suspended → active']]);
   s = await day('2026-03-15', wrp(2), wrp(3), wrp(4));
@@ -305,6 +308,16 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'api4rpri-analysis-'));
   service = start(cfg);
   same('validity counts from the hub, not from the clock', ecosystem(service.analysis.current().a, metaNow.hubSyncedAt).certificates.kinds.map((k) => [k.total, k.valid])[0], [3, 2]);
   same('... in every answer', service.analysis.current().meta, metaNow);
+
+  // Readers of the first revision have no names for the new kinds.
+  const all = { offset: 0, limit: 500 };
+  const list = (filter) => changes(s.events, filter, all, (id) => !!s.a.rp(id));
+  const basic = list({});
+  check('the new kinds are only told on request', basic.events.items.length === s.events.filter((e) => !['rp-changed', 'credential-requested'].includes(e.kind)).length && !basic.options.topics.includes('request') && !basic.options.kinds.some((k) => k === 'rp-changed' || k === 'credential-requested') && basic.months.every((m) => m.topics.every((t) => t.topic !== 'request')));
+  check('... and then all of them', list({ extended: true }).events.total === s.events.length && list({ extended: true }).options.topics[0] === 'request');
+  check('the parties of a month are those the search finds for it', list({ extended: true }).months.every((m) => m.parties === partiesChangedIn(s.events, m.month, (id) => !!s.a.rp(id)).size) && basic.months.every((m) => m.parties === partiesChangedIn(s.events, m.month, (id) => !!s.a.rp(id)).size));
+  const own = list({ extended: true, party: 'id-2' });
+  check('the history of one party', own.events.total === s.events.filter((e) => e.rpId === 'id-2').length && own.events.items.every((e) => e.party.id === 'id-2') && own.events.total > 3);
 
   // Changes from before the log.
   const file = path.join(tmp(), 'earlier.json');
@@ -331,6 +344,62 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'api4rpri-analysis-'));
   history.read([event(4, record({ ...source(), registration_status: 'suspended' }))]);
   check('... and is no further register state', history.recordedStates() === 3 && history.recordedStates(['2026-03-03T00:00:00.000Z', '2026-01-01T00:00:00.000Z']) === 2);
   same('reading on finds the next changes', history.events(() => [], '2026-03-05T00:00:00.000Z').slice(0, 2).map((e) => [e.kind, e.detail]), [['rp-status', 'active → suspended'], ['use-removed', 'u1']]);
+}
+{
+  // What a party asks for, and what is different about it.
+  const jws = (payload) => `e30.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.e30`;
+  const asks = (id, createdAt, ...creds) => ({ intendedUseId: id, status: 'valid', createdAt, purpose: [], requestedCredentials: creds });
+  const event = (n, uses, extra = {}) => ({
+    sequence_number: String(n),
+    event_type: 'registration_recorded',
+    published_at: `2026-03-0${n}T00:00:00.000Z`,
+    wrp_id: 'DP:DE-1',
+    registration_record: { encoded: jws({ sub: 'DP:DE-1', registration_status: 'active', tradeName: 'P', country: 'DE', isPSB: false, entitlements: [], x_source: { id: 'hub-id', providedAttestations: [], intendedUses: uses }, ...extra }) },
+  });
+  const syncedAt = '2026-03-09T00:00:00.000Z';
+  const told = (h, kind) => h.events(() => [], syncedAt).filter((e) => e.kind === kind);
+  const requested = (h) => told(h, 'credential-requested').map((e) => [e.family, e.detail, e.at.slice(0, 10), e.source]);
+  const mdocPid = { format: 'mso_mdoc', meta: { doctypeValue: 'eu.europa.ec.eudi.pid.1' }, claims: [] };
+  const u1 = asks('u1', '2026-02-01T10:00:00.000Z', pid('a'));
+  const u2 = asks('u2', '2026-02-10T10:00:00.000Z', mdocPid);
+  const h = new RegisterHistory();
+  h.read([event(1, [u2, u1])]);
+  same('the first use with a credential is the first request, in whatever format', requested(h), [['pid', PID, '2026-02-01', 'register']]);
+  h.read([event(2, [u2, u1, asks('u3', '2026-03-01T12:00:00.000Z', mdl('x'), pid('b'))])]);
+  same('a new use with a new credential is a request, one with a known credential is not', requested(h), [['mdl', 'org.iso.18013.5.1.mDL', '2026-03-01', 'register'], ['pid', PID, '2026-02-01', 'register']]);
+  h.read([event(3, [asks('u1', '2026-02-01T10:00:00.000Z', pid('a'), { ...pid('a'), meta: { vctValues: ['urn:example:new'] } })])]);
+  same('a credential that is added to a known use has the time it was seen', requested(h)[0], ['type:urn:example:new', 'urn:example:new', '2026-03-03', 'snapshot']);
+  check('... and a removed use keeps its request', requested(h).length === 3);
+  h.read([event(4, [u2, u1])]);
+  check('a credential that is asked for again is not new', requested(h).length === 3);
+
+  const at = (n, extra, remapped = false) => h.read([event(n, [u1], extra)], (sequence) => remapped && sequence === n);
+  const latest = () => told(h, 'rp-changed').filter((e) => e.at === h.events(() => [], syncedAt).find((x) => x.kind === 'rp-changed').at).flatMap((e) => e.changes);
+  at(5, { tradeName: 'Q', country: 'AT', isPSB: true });
+  same('changed details have the values that went and came', latest(), [{ detail: 'name', removed: ['P'], added: ['Q'] }, { detail: 'country', removed: ['DE'], added: ['AT'] }, { detail: 'sector', removed: ['private'], added: ['public'] }]);
+  at(6, { tradeName: 'R', country: 'AT', isPSB: true }, true);
+  check('a new mapping of the same hub data is no change of the party', told(h, 'rp-changed').length === 1);
+  at(7, { tradeName: 'R', country: 'AT', isPSB: true });
+  check('... nor is a record without a difference', told(h, 'rp-changed').length === 1);
+
+  const rp = { name: 'N', legalNames: ['A', 'B'], country: 'DE', isPublic: false, entitlements: [], description: { en: 'x' }, infoUris: [], supportUris: [], emails: ['a@example.org'], phones: ['1'], authority: null };
+  same('the order of a list is no change', detailChanges(rp, { ...rp, legalNames: ['B', 'A'] }), []);
+  same('contact data and descriptions are named, not repeated', detailChanges(rp, { ...rp, description: { en: 'y' }, emails: ['b@example.org'], phones: [] }), [{ detail: 'description' }, { detail: 'emails' }, { detail: 'phones' }]);
+}
+{
+  // The table for spreadsheets.
+  const party = (id, extra) => ({ id, wrpId: `DP:DE-${id}`, name: id, legalNames: [], country: 'DE', isPublic: false, status: 'active', authority: null, entitlements: [], certificates: [], provides: [], uses: [], roles: { issuer: false, verifier: false }, ...extra });
+  const evil = party('=HYPERLINK("http://x")', { legalNames: ['  +1', '@x'], uses: [{ id: 'u', status: 'valid', createdAt: '2026-02-01T10:00:00.000Z', purpose: { en: 'a, "b"; c\nd', de: '\u200B=1+1' }, categories: ['age'], privacyPolicy: null, credentials: [{ family: 'pid', type: PID, claims: [{ key: 'pid|birthdate', path: 'birthdate' }, { key: 'pid|address/postal_code', path: 'address/postal_code' }] }] }] });
+  const rps = [evil, party('Idle')];
+  const a = new Analytics({ rps, families: [{ id: 'pid', label: 'PID', labelDe: 'PID', types: [PID] }] });
+  const matches = rps.map((rp) => ({ rp, uses: rp.uses }));
+  const [en, de] = ['en', 'de'].map((lang) => csv(a, matches, lang));
+  check('the table begins with a byte order mark and has one line per use, or one per party without any', en.startsWith('\uFEFFOrganisation,Legal names,') && en.endsWith('\r\n') && en.split('\r\n').length === 4 && en.split('\r\n')[2].startsWith('Idle,'));
+  check('a text cannot run as a formula', en.includes('"\'=HYPERLINK(""http://x"")"') && en.includes('"\'  +1, @x"') && en.includes("'\u200B=1+1"));
+  check('separators, quotes and line breaks are quoted', en.includes('"a, ""b""; c\nd"'));
+  check('German has semicolons and German names', de.startsWith('\uFEFFOrganisation;Rechtliche Namen;') && de.includes(';Geburtsdatum, Postleitzahl;birthdate, address/postal_code;') && de.includes(';2026-02-01;'));
+  const columns = (line) => line.replace(/"(?:[^"]|"")*"/g, '').split(';').length;
+  same('every line has all columns', de.split('\r\n').slice(0, 3).map(columns), [21, 21, 21]);
 }
 {
   // Records without ids of the attestations, then the same with them.
@@ -523,6 +592,22 @@ try {
   const p1 = await live.data('/x/parties/id-1');
   same('a party', [p1.name, p1.role, p1.uses.length, p1.sameRole, p1.sameSector, p1.certificates[0].validUntil, p1.authority.name], ['Party 1', 'both', 27, N / 2, (N * 3) / 4, '2027-01-15T00:00:00.000Z', 'Authority 1']);
 
+  const table = async (p) => {
+    const r = await fetch(live.base + p);
+    return { r, lines: Buffer.from(await r.arrayBuffer()).toString('utf8').split('\r\n').slice(0, -1) };
+  };
+  const whole = await table('/x/search.csv');
+  check('the table has every match, not one page', whole.r.status === 200 && whole.r.headers.get('content-type') === 'text/csv; charset=utf-8' && whole.r.headers.get('content-disposition') === 'attachment; filename="eudi-register-2026-06-10.csv"' && whole.lines.length === 1 + uses, String(whole.lines.length));
+  check('... of the search, with the uses that meet the filters', (await table('/x/search.csv?asks=mdl')).lines.length === 1 + N / 3 && (await table('/x/search.csv?q=xyzzyqq&lang=de')).lines.length === 1 && (await table('/x/search.csv?category=age')).lines.length === 1 + N);
+  same('languages of the table', await Promise.all(['de', 'en', '', 'fr'].map(async (l) => (await table(`/x/search.csv?lang=${l}`)).r.status)), [200, 200, 200, 400]);
+  check('new kinds of events on request', (await live.data('/x/stats/overview?extended=true')).totalEvents === o.totalEvents + N + N / 3 + 1 && (await live.data('/x/changes?extended=true')).options.topics.includes('request') && !(await live.data('/x/changes?extended=1')).options.topics.includes('request'));
+  same('the changes of one party', (await live.data('/x/changes?party=id-1&extended=true')).events.items.filter((e) => e.kind === 'credential-requested').map((e) => [e.family, e.party.id]), [['pid', 'id-1']]);
+  const links = (await live.data('/x/vocabulary')).links;
+  same('links for people', links, { requestsFeed: `${live.base}/x/attestation-requests.atom`, subscribe: null, searchCsv: `${live.base}/x/search.csv` });
+  check('... that work with the identifier of a party', p1.wrpId === 'DP:DE-du-1' && (await fetch(`${links.requestsFeed}?identifier=${E(p1.wrpId)}`)).status === 200);
+  const health = await fetch(`${live.base}/health`);
+  check('healthy after a sync', health.status === 200 && (await health.json()).status === 'ok');
+
   // ---- 9. HTTP
   const get = (p, headers = {}) =>
     new Promise((resolve, reject) => {
@@ -560,7 +645,7 @@ try {
 
   // ---- 10. OpenAPI and discovery
   const v = await validator(live.base);
-  const urls = ['/x/vocabulary', '/x/stats/overview', '/x/stats/credentials', '/x/stats/credential?id=pid', '/x/stats/fields', '/x/stats/fields?family=mdl', `/x/stats/field?key=${E('pid|address/locality')}`, '/x/stats/combinations', '/x/stats/ecosystem', '/x/uses?family=pid&category=age&field=x&limit=5', '/x/uses', '/x/search', '/x/search?q=party&role=both&sector=private&authority=x&family=pid&asks=pid&issues=x&category=age&changed=2026-01&finding=x&field=x&with=x&combo=x&offset=0&limit=1', '/x/search/options', '/x/parties/id-0', '/x/parties/id-1', '/x/changes', '/x/changes?topic=use&kind=use-registered&month=2026-01&offset=2&limit=3', '/x/quality', '/x/quality/findings?rule=no-privacy-policy&offset=1&limit=2'];
+  const urls = ['/x/vocabulary', '/x/stats/overview', '/x/stats/credentials', '/x/stats/credential?id=pid', '/x/stats/fields', '/x/stats/fields?family=mdl', `/x/stats/field?key=${E('pid|address/locality')}`, '/x/stats/combinations', '/x/stats/ecosystem', '/x/uses?family=pid&category=age&field=x&limit=5', '/x/uses', '/x/search', '/x/search?q=party&role=both&sector=private&authority=x&family=pid&asks=pid&issues=x&category=age&changed=2026-01&finding=x&field=x&with=x&combo=x&offset=0&limit=1', '/x/search/options', '/x/parties/id-0', '/x/parties/id-1', '/x/changes', '/x/changes?topic=use&kind=use-registered&month=2026-01&offset=2&limit=3', '/x/changes?extended=true&party=id-1', '/x/stats/overview?extended=true', '/x/quality', '/x/quality/findings?rule=no-privacy-policy&offset=1&limit=2'];
   same('answers are as the OpenAPI document says', (await Promise.all(urls.map(v.check))).filter(Boolean), []);
   const extensions = (await (await fetch(`${live.base}/.well-known/registrar-api`)).json()).x_extensions;
   const linked = Object.values(extensions).map((u) => u.replace(live.base, '').split('?')[0]);
@@ -576,6 +661,8 @@ try {
   const answers = await Promise.all(urls.map((u) => fetch(empty.base + u)));
   // Not an empty register, and no 404 for a party: a reader would keep that in place of its last good answer.
   same('before the first sync there is no answer to keep', await Promise.all(answers.map(async (r) => [r.status, r.headers.get('cache-control'), (await r.json()).error])), urls.map(() => [503, 'no-store', 'not_ready']));
+  const health = await fetch(`${empty.base}/health`);
+  same('no sync, no health', [health.status, (await health.json()).status], [503, 'stale']);
   const { paths } = await (await fetch(`${empty.base}/openapi.json`)).json();
   check('... as the OpenAPI document says', urls.every((u) => (paths[u.split('?')[0]] ?? paths['/x/parties/{id}']).get.responses['503']));
 } finally {

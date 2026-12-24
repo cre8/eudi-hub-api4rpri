@@ -110,6 +110,12 @@ export class SearchIndex {
   }
 }
 
+/** A party the search finds, with the intended uses that meet the filters. */
+export interface Match {
+  rp: RelyingParty;
+  uses: IntendedUse[];
+}
+
 /** The search over one register state. */
 export class RegisterSearch {
   private readonly a: Analytics;
@@ -123,6 +129,20 @@ export class RegisterSearch {
   }
 
   search(p: SearchFilters, paging: Paging): Page<SearchHit> {
+    const { parties, q, requestUses } = this.find(p);
+    return pageOf(parties, paging, (rp) => this.hit(rp, p, q, requestUses));
+  }
+
+  /** All matches with all their uses. A text that is only in what the party says about itself leaves all of them. */
+  matches(p: SearchFilters): Match[] {
+    const { parties, q, requestUses } = this.find(p);
+    return parties.map((rp) => {
+      const { uses, shown } = this.usesOf(rp, p, q, requestUses);
+      return { rp, uses: shown.length ? shown : uses };
+    });
+  }
+
+  private find(p: SearchFilters): { parties: RelyingParty[]; q: string; requestUses?: Set<IntendedUse> } {
     const { a } = this;
     const q = (p.q ?? '').trim();
     const ids = q ? this.index.find(q) : a.rps.map((r) => r.id);
@@ -134,7 +154,7 @@ export class RegisterSearch {
       fields.length || p.combo
         ? new Set(a.uses.filter((u) => fields.every((k) => a.reaches(u, k)) && (!p.combo || a.comboOf(u) === p.combo)).map((u) => u.use))
         : undefined;
-    const results = ids
+    const parties = ids
       .map((id) => a.rp(id)!)
       .filter(
         (rp) =>
@@ -143,10 +163,11 @@ export class RegisterSearch {
           (!finding || finding.has(rp.id)) &&
           (!requestUses || rp.uses.some((u) => requestUses.has(u) && useMatches(u, p))),
       );
-    return pageOf(results, paging, (rp) => this.hit(rp, p, q, requestUses));
+    return { parties, q, requestUses };
   }
 
-  private hit(rp: RelyingParty, p: SearchFilters, q: string, requestUses?: Set<IntendedUse>): SearchHit {
+  /** `uses` meet the filters; `shown` are those of them that a word of the text is in. */
+  private usesOf(rp: RelyingParty, p: SearchFilters, q: string, requestUses?: Set<IntendedUse>): { uses: IntendedUse[]; shown: IntendedUse[] } {
     const terms = q.toLowerCase().split(/\s+/).filter((t) => t.length > 1);
     const uses = rp.uses.filter(
       (u) =>
@@ -155,7 +176,11 @@ export class RegisterSearch {
         (!p.category || u.categories.includes(p.category)) &&
         (!requestUses || requestUses.has(u)),
     );
-    const shown = terms.length ? uses.filter((u) => terms.some((t) => this.index.textOf(u).includes(t))) : uses;
+    return { uses, shown: terms.length ? uses.filter((u) => terms.some((t) => this.index.textOf(u).includes(t))) : uses };
+  }
+
+  private hit(rp: RelyingParty, p: SearchFilters, q: string, requestUses?: Set<IntendedUse>): SearchHit {
+    const { uses, shown } = this.usesOf(rp, p, q, requestUses);
     // Uses that ask for exactly the same credentials and fields are shown once.
     const bySignature = new Map<string, IntendedUse[]>();
     for (const u of shown) {

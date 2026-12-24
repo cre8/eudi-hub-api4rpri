@@ -101,6 +101,22 @@ export function pageHeader(title: string, intro?: string | Html, extra?: Html): 
   return html`<header class="page-head"><h1 tabindex="-1">${title}</h1>${intro ? html`<p class="lead">${intro}</p>` : ''}${extra ?? ''}</header>`;
 }
 
+/** The mirror's form and feed take at most this many types. */
+const MAX_TYPES = 20;
+
+/**
+ * Ways to hear about new requests for credentials: the mirror's sign-up form, while it offers one,
+ * and its feed. For one party, for the types of one credential, or for everything.
+ */
+export function notifyLinks(v: Vocabulary, label: string, { identifier, types = [] }: { identifier?: string; types?: string[] } = {}): Html {
+  const about = (type: string) => [...(identifier ? [['identifier', identifier]] : []), ...types.slice(0, MAX_TYPES).map((t) => [type, t])];
+  const feed = new URLSearchParams(about('credentialMeta')).toString();
+  const { subscribe, requestsFeed } = v.links;
+  return html`<p class="actions">${
+    subscribe ? html`<a class="button" href="${subscribe}?${new URLSearchParams([...about('type'), ['lang', v.lang]]).toString()}" target="_blank" rel="noopener">${label}</a> ` : ''
+  }<a href="${requestsFeed}${feed ? `?${feed}` : ''}" type="application/atom+xml">${L('Feed of new requests (Atom)', 'Feed neuer Anfragen (Atom)')}</a></p>`;
+}
+
 export function notFound(what: string): Html {
   return html`${pageHeader(L('Not found', 'Nicht gefunden'))}<p>${what} ${L('is not in the current register.', 'ist nicht im aktuellen Register.')} <a href="#/">${L('Back to the overview', 'Zurück zur Übersicht')}</a></p>`;
 }

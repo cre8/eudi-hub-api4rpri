@@ -276,6 +276,11 @@ ok(disc.x_extensions?.export_uri && disc.x_extensions.event_stream_uri && disc.x
   const sent = JSON.parse(/^data: (.*)$/m.exec(buf)[1]);
   ok(sent.event_id === evPage.data[head - 2].event_id, 'stream sends the events as published');
 
+  // for an uptime monitor
+  const health = await get('/health');
+  const h = await health.json();
+  ok(health.status === (h.status === 'ok' ? 200 : 503) && health.headers.get('cache-control') === 'no-store' && 'last_success_at' in h && !!disc.x_extensions.health_uri, `/health (${health.status})`);
+
   // feed and page
   const feed = await get('/x/feed.atom', null);
   const feedXml = await feed.text();

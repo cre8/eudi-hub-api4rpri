@@ -1,4 +1,4 @@
-import type { EventKind, Text } from './contract';
+import type { DetailChange, EventKind, Text } from './contract';
 
 /*
  * The model behind the analysis resources. Raw* are the shapes of the transparency API,
@@ -132,6 +132,7 @@ export interface Authority {
 
 export interface RelyingParty {
   id: string;
+  wrpId: string;
   name: string;
   legalNames: string[];
   country: string;
@@ -170,6 +171,8 @@ export interface RegisterEvent {
   /** Set for events about one intended use, so a reader can show its purpose in the chosen language. */
   purpose?: Text;
   detail: string;
+  family?: string;
+  changes?: DetailChange[];
 }
 
 export interface QualityIssue {

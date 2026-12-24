@@ -57,6 +57,8 @@ let vocabularyData: unknown;
 let meta: Meta | undefined;
 /** Age in seconds of the oldest answer on the page that the mirror could not renew; null when there is none. */
 let staleFor: number | null = null;
+/** The hub publishes about every two hours. When its latest data is older than this, something is broken on the way. */
+const OLD_MS = 24 * 3_600_000;
 /** The path whose page was shown last: with the same one, only parameters have changed and the visitor stays where they are. */
 let lastPath = '';
 
@@ -127,7 +129,9 @@ function renderState(): void {
 
   const text =
     staleFor === null
-      ? ''
+      ? meta && Date.now() - Date.parse(meta.hubSyncedAt) > OLD_MS
+        ? L(`The register data is out of date: this is the state of ${synced}.`, `Die Registerdaten sind nicht aktuell: Dies ist der Stand vom ${synced}.`)
+        : ''
       : L(
           `The register service does not answer at the moment. This page shows data loaded ${ago(staleFor)}.`,
           `Der Registerdienst antwortet gerade nicht. Diese Seite zeigt Daten, die ${ago(staleFor)} geladen wurden.`,

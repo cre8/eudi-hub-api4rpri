@@ -28,6 +28,7 @@
   --tone-new: #2a8565;
   --tone-party: #6c72af;
   --tone-issue: #b74da6;
+  --tone-request: #95580a;
   --tone-gone: #b3261e;
   --tone-neutral: #797676;
   --band: linear-gradient(180deg, #d4ffcc 0%, #a8f3c4 55%, #c9ecf2 100%);
@@ -68,6 +69,7 @@
     --tone-new: #41c395;
     --tone-party: #a0a9f9;
     --tone-issue: #e679d3;
+    --tone-request: #e0a458;
     --tone-gone: #d58078;
     --tone-neutral: #969495;
     --band: linear-gradient(180deg, #06261b 0%, #0a3224 55%, #00303b 100%);
@@ -1538,6 +1540,30 @@ td:has(> .num-link) {
 .button:hover {
   border-color: var(--link);
   color: var(--link);
+}
+
+a.button {
+  display: inline-block;
+  text-decoration: none;
+}
+
+/* Links that lead out of the site: to be notified, a feed, a file. */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem 1rem;
+  margin: 0.75rem 0 0;
+  font-size: 0.88rem;
+}
+
+.result-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+  font-size: 0.88rem;
 }
 
 .button[aria-disabled='true'] {

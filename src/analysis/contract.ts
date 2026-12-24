@@ -1,13 +1,13 @@
 /**
  * Shapes of the analysis resources under /x, which the EUDI Hub Monitor reads.
  * Types only and without imports: the monitor (monitor/src/lib/contract.ts) takes them from here.
- * A change that breaks a reader raises API_VERSION on both sides.
+ * A change that breaks a reader raises API_VERSION on both sides, an addition API_REVISION.
  *
  * None of this is register data as such: credential families, field names and purpose
  * categories are the rules of this service. `meta.rulesVersion` names their version.
  *
  *   GET /x/vocabulary                                     Answer<Vocabulary>
- *   GET /x/stats/overview                                 Answer<OverviewStats>
+ *   GET /x/stats/overview?extended=                       Answer<OverviewStats>
  *   GET /x/stats/credentials                              Answer<CredentialsStats>
  *   GET /x/stats/credential?id=<family>                   Answer<CredentialStats>, 404 for an unknown family
  *   GET /x/stats/fields?family=                           Answer<FieldsStats>, an unknown or absent family falls back to pid
@@ -17,13 +17,17 @@
  *   GET /x/uses?family=&category=&field=&offset=&limit=   Answer<Page<UseView>>
  *   GET /x/search?q=&<filters>&offset=&limit=             Answer<Page<SearchHit>>
  *   GET /x/search/options                                 Answer<SearchOptions>
+ *   GET /x/search.csv?q=&<filters>&lang=                  text/csv, one line per matching intended use, not cut
  *   GET /x/parties/{id}                                   Answer<Party>, id is the hub's id; 404 when not registered now
- *   GET /x/changes?topic=&kind=&month=&offset=&limit=     Answer<Changes>
+ *   GET /x/changes?topic=&kind=&month=&party=&extended=&offset=&limit=   Answer<Changes>
  *   GET /x/quality                                        Answer<Quality>
  *   GET /x/quality/findings?rule=&offset=&limit=          Answer<Page<Finding>>
  *
  * Always application/json, for the latest register state only. Lists that grow with the
  * number of parties are cut and carry their full `total`.
+ *
+ * `extended=true` adds the kinds of events that came with revision 2 (EXTENDED_KINDS). Readers of
+ * revision 1 have no names for them, so they are only given to those that ask.
  */
 
 /** Text in the languages the register has. */
@@ -40,6 +44,8 @@ export interface Label {
 
 export interface Meta {
   apiVersion: number;
+  /** Raised when something is added to the contract; a reader that needs it asks for at least this revision. */
+  apiRevision: number;
   /** Changes whenever any answer can change. Two answers with the same value fit together. */
   state: string;
   /** Time of the hub's register state. */
@@ -98,7 +104,18 @@ export interface FieldInfo {
   parts?: string[];
 }
 
+/** Resources of this service that are for people, as absolute URLs. */
+export interface ServiceLinks {
+  /** Atom feed of new attestation requests; takes `identifier` (a wrpId) and `credentialMeta` (a type, repeatable). */
+  requestsFeed: string;
+  /** The form to be notified about them; takes `identifier`, `type` (repeatable) and `lang`. Null while notifications are off. */
+  subscribe: string | null;
+  /** /x/search.csv */
+  searchCsv: string;
+}
+
 export interface Vocabulary {
+  links: ServiceLinks;
   /** In the order the data quality page lists them. */
   families: FamilyInfo[];
   /** Every field some intended use reaches or registers, and every whole entry with its parts. */
@@ -146,9 +163,34 @@ export type EventKind =
   | 'attestation-removed'
   | 'certificate-revoked'
   /** The register gives a revocation date after its own sync time: announced, not yet in effect. */
-  | 'certificate-revocation-scheduled';
+  | 'certificate-revocation-scheduled'
+  /** Only with `extended`: the party asks for a credential of this family for the first time. */
+  | 'credential-requested'
+  /** Only with `extended`: name, contact or other details of the party are different. */
+  | 'rp-changed';
 
-export type Topic = 'certificate' | 'removed' | 'use' | 'attestation' | 'party';
+/** `request` only with `extended`. */
+export type Topic = 'certificate' | 'removed' | 'use' | 'attestation' | 'party' | 'request';
+
+export type PartyDetail =
+  | 'name'
+  | 'legalNames'
+  | 'country'
+  | 'sector'
+  | 'entitlements'
+  | 'description'
+  | 'infoUris'
+  | 'supportUris'
+  | 'emails'
+  | 'phones'
+  | 'authority';
+
+export interface DetailChange {
+  detail: PartyDetail;
+  /** The values that went and came. Not given for descriptions, email addresses and phone numbers. */
+  removed?: string[];
+  added?: string[];
+}
 
 export interface EventView {
   at: string;
@@ -159,6 +201,10 @@ export interface EventView {
   /** Purpose of the intended use, for events about one use without another detail. */
   purpose?: Text;
   detail: string;
+  /** For `credential-requested`; `detail` has the type. */
+  family?: string;
+  /** For `rp-changed`; `detail` lists what is different. */
+  changes?: DetailChange[];
 }
 
 /* ---------- statistics ---------- */
@@ -368,6 +414,8 @@ export interface PartyCertificate {
 
 export interface Party {
   id: string;
+  /** The party's identifier in its certificates and in the resources of EN 319 486. */
+  wrpId: string;
   name: string;
   legalNames: string[];
   country: string;

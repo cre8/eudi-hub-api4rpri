@@ -1,5 +1,6 @@
 import type { Received } from '../lib/api.ts';
 import type { Page, SearchFilters, SearchHit, SearchOptions } from '../lib/contract.ts';
+import { SEARCH_FILTERS } from '../lib/api-common.ts';
 import type { Vocabulary } from '../lib/vocabulary.ts';
 import { type Html, L, fmt, html, pick, plural, route, truncate } from '../ui/dom.ts';
 import { type MoreList, moreButton } from '../ui/more.ts';
@@ -63,8 +64,14 @@ function page(v: Vocabulary, [{ data: results, meta }, { data: options }]: Answe
         </div>
       </details>
     </form>
-    <p class="result-count" role="status">${plural(results.total, L('relying party', 'vertrauender Beteiligter'), L('relying parties', 'vertrauende Beteiligte'))}</p>
+    <div class="result-head"><p class="result-count" role="status">${plural(results.total, L('relying party', 'vertrauender Beteiligter'), L('relying parties', 'vertrauende Beteiligte'))}</p>${results.total ? html`<a href="${csvHref(v, p)}">${L('Download as a table (CSV)', 'Als Tabelle herunterladen (CSV)')}</a>` : ''}</div>
     <div class="results">${results.items.map((hit) => resultCard(v, hit, p))}</div>${moreButton('hits', results, meta.state)}`;
+}
+
+/** All results as a file, one line per intended use. It comes from the mirror itself. */
+function csvHref(v: Vocabulary, p: SearchFilters): string {
+  const filters = SEARCH_FILTERS.flatMap((k): [string, string][] => (p[k]?.trim() ? [[k, p[k]!.trim()]] : []));
+  return `${v.links.searchCsv}?${new URLSearchParams([...filters, ['lang', v.lang]]).toString()}`;
 }
 
 /** The fields as "Credential: field". The one in the address is a choice even when no intended use asks for it any more. */

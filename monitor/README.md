@@ -38,6 +38,8 @@ contract and nothing else, and sends nothing about the visitor to the mirror.
 | older | the mirror is asked and waited for, 8 seconds at most |
 | up to 7 days, when the mirror fails | the last good answer, with `x-stale: 1` and its age in `x-data-age`; the page says so |
 
+The page also says so when the mirror answers but its data is more than a day old.
+
 Without a stored answer a failure is a 502 or 504 with `{ error, message }`. The cache is Cloudflare's Cache API:
 each data centre has its own, and on `workers.dev` and in previews it does nothing.
 
@@ -46,6 +48,11 @@ each data centre has its own, and on `workers.dev` and in previews it does nothi
 What belongs to one credential, which field names mean the same, plain field names, purpose categories and the
 data quality checks are rules of the mirror ([`../src/analysis`](../src/analysis)). The data quality page shows them, so readers
 can check what was merged. Nothing has to change here when they do.
+
+### Links to the mirror
+
+"Notify me", the feeds and the CSV download lead to the mirror itself; their addresses come with the vocabulary.
+"Notify me" is shown only while notifications are turned on there.
 
 ### Old snapshots
 
@@ -77,8 +84,8 @@ browsers revalidate.
 `.github/workflows/monitor.yml` tests and builds pull requests, and deploys on every push to `main` that changes this folder or the contract, or by hand. New data needs no deploy.
 
 **The mirror goes first.** The image and this site are deployed separately, also when one change has both. When the contract changes, update the mirror on the server first, then run the workflow again if it stopped. A change that breaks readers
-raises `apiVersion` in the mirror and `API_VERSION` in `src/lib/api-common.ts`. The workflow asks the mirror for `/x/vocabulary` and stops
-when it does not answer with the version the site needs. A page that gets another version says that the register could not be loaded.
+raises `apiVersion` in the mirror and `API_VERSION` in `src/lib/api-common.ts`; an addition this site needs raises `apiRevision` and `API_REVISION`. The workflow asks the mirror for `/x/vocabulary` and stops
+when it does not have the version and at least the revision the site needs. A page that gets another version, or an older revision, says that the register could not be loaded.
 
 The workflow uses the environment `production` and needs two secrets:
 

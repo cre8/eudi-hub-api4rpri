@@ -25,6 +25,8 @@ export interface AppConfig {
   hubBaseUrl: string;
   /** How often the hub is polled. The hub publishes a new snapshot about every two hours. */
   syncIntervalMs: number;
+  /** /health fails when the last successful sync is older than this. */
+  healthMaxSyncAgeMs: number;
   /** Directory for the event log, log identity and signing keys. */
   dataDir: string;
   /** registrar_id of the discovery document. */
@@ -99,11 +101,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   };
   const hubBaseUrl = trimSlash(env.HUB_BASE_URL ?? HUB_URL);
   const dataDir = path.resolve(env.DATA_DIR ?? 'data');
+  const syncIntervalMs = Number(env.SYNC_INTERVAL_MS ?? 60 * 60 * 1000);
   return {
     port,
     publicBaseUrl: trimSlash(env.PUBLIC_BASE_URL ?? `http://localhost:${port}`),
     hubBaseUrl,
-    syncIntervalMs: Number(env.SYNC_INTERVAL_MS ?? 60 * 60 * 1000),
+    syncIntervalMs,
+    // One or two failed syncs are no alarm, whatever the interval is.
+    healthMaxSyncAgeMs: Math.max(int('HEALTH_MAX_SYNC_AGE_HOURS', 6, 1, 8760) * 3_600_000, 3 * syncIntervalMs),
     dataDir,
     registrarId: env.REGISTRAR_ID ?? (mirror ? 'DE-EUDI-HUB-MIRROR' : 'DE-EUDI-HUB'),
     country: env.REGISTER_COUNTRY ?? 'DE',

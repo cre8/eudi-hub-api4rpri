@@ -53,4 +53,6 @@ export const eventView = (e: RegisterEvent): EventView => ({
   party: { id: e.rpId, name: e.rpName },
   ...(e.purpose ? { purpose: e.purpose } : {}),
   detail: e.detail,
+  ...(e.family ? { family: e.family } : {}),
+  ...(e.changes ? { changes: e.changes } : {}),
 });

@@ -218,6 +218,38 @@ function addExtensions(doc: Record<string, any>): void {
       responses: { '200': { description: 'Atom feed', content: { 'application/atom+xml': { schema: { type: 'string' } } } } },
     },
   };
+  doc.paths['/health'] = {
+    get: {
+      tags,
+      operationId: 'xHealth',
+      summary: 'Whether the register data is still kept up to date',
+      description: `${NOT_EN} For an uptime monitor. The service can answer and yet no longer read its source; then this answers 503.`,
+      responses: Object.fromEntries(
+        [['200', 'The last successful sync is recent enough'], ['503', 'It is older than max_age_seconds, or there was none']].map(([status, description]) => [
+          status,
+          {
+            description,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['status', 'last_success_at', 'last_attempt_at', 'last_error', 'hub_synced_at', 'max_age_seconds'],
+                  properties: {
+                    status: { type: 'string', enum: ['ok', 'stale'] },
+                    last_success_at: { type: ['string', 'null'], format: 'date-time' },
+                    last_attempt_at: { type: ['string', 'null'], format: 'date-time' },
+                    last_error: { type: ['string', 'null'] },
+                    hub_synced_at: { type: ['string', 'null'], format: 'date-time', description: 'Time of the hub data.' },
+                    max_age_seconds: { type: 'number' },
+                  },
+                },
+              },
+            },
+          },
+        ]),
+      ),
+    },
+  };
   doc.paths['/x/source-ca.pem'] = {
     get: {
       tags,
@@ -329,6 +361,7 @@ export class DiscoveryController {
       ...(this.cfg.notifications ? { subscriptions_uri: `${b}/x/subscriptions` } : {}),
       source_ca_uri: `${b}/x/source-ca.pem`,
       ui_uri: `${b}/ui`,
+      health_uri: `${b}/health`,
       ...analysisUrls(b),
     };
     res.setHeader('Cache-Control', 'public, max-age=60');
@@ -383,6 +416,26 @@ export class DiscoveryController {
       mirror: this.cfg.mirror,
       sync: this.sync.status(),
       ...(this.subscriptions ? { subscriptions: this.subscriptions.counts() } : {}),
+    });
+  }
+
+  /**
+   * For an uptime monitor: 503 when the register data is no longer kept up to date, although the
+   * service itself answers. Not for the container's health check: a restart would not help.
+   */
+  @Get('health')
+  health(@Res() res: Response): void {
+    const { lastSuccessAt, lastAttemptAt, lastError, hubSyncedAt } = this.sync.status();
+    const age = Date.now() - Date.parse(lastSuccessAt ?? '');
+    const ok = age <= this.cfg.healthMaxSyncAgeMs; // never with NaN: nothing has been read yet
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(ok ? 200 : 503).json({
+      status: ok ? 'ok' : 'stale',
+      last_success_at: lastSuccessAt ?? null,
+      last_attempt_at: lastAttemptAt ?? null,
+      last_error: lastError ?? null,
+      hub_synced_at: hubSyncedAt ?? null,
+      max_age_seconds: this.cfg.healthMaxSyncAgeMs / 1000,
     });
   }
 

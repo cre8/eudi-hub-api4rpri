@@ -11,8 +11,8 @@ import { RegisterService } from '../register/register.service';
 import { SyncService } from '../sync/sync.service';
 import { certificatesOf, registeredParties } from './adapter';
 import { Analytics } from './analytics';
-import { changes, quality } from './changes';
-import type { Answer, EventKind, Meta, PartyRef } from './contract';
+import { basicEvents, changes, quality } from './changes';
+import type { Answer, EventKind, Meta, PartyRef, ServiceLinks } from './contract';
 import { RegisterHistory } from './history';
 import { qualityIssues } from './quality';
 import { RegisterSearch, SearchIndex } from './search';
@@ -21,8 +21,10 @@ import type { Certificate, QualityIssue, RegisterEvent } from './types';
 
 /** Raised with a change of contract.ts that breaks a reader. */
 export const API_VERSION = 1;
+/** Raised with an addition to contract.ts. */
+export const API_REVISION = 2;
 /** Raised when the same register gives other answers: groupings, names, categories, ways of counting. */
-export const ANALYSIS_RULES_VERSION = 1;
+export const ANALYSIS_RULES_VERSION = 2;
 
 export const QUALITY_FINDINGS = 100;
 export const CHANGES_EVENTS = 300;
@@ -34,14 +36,14 @@ const GZIP_FROM = 1024;
 
 /** An answer as it is sent. */
 export interface Body {
-  json: Buffer;
+  bytes: Buffer;
   hash: string;
   gzip?: Buffer;
 }
 
 export function gzipOf(b: Body): Buffer | undefined {
-  if (b.json.length < GZIP_FROM) return undefined;
-  return (b.gzip ??= gzipSync(b.json));
+  if (b.bytes.length < GZIP_FROM) return undefined;
+  return (b.gzip ??= gzipSync(b.bytes));
 }
 
 /** Changes of the register seen before the event log began (assets/earlier-changes.json). */
@@ -70,6 +72,7 @@ interface Model {
 export interface AnalysisState {
   model: Model;
   meta: Meta;
+  links: ServiceLinks;
   syncedAt: string;
   a: Analytics;
   issues: QualityIssue[];
@@ -80,12 +83,14 @@ export interface AnalysisState {
 
 /** The resources without parameters, also computed ahead after every change of the log. */
 const FIXED = {
-  vocabulary: (s: AnalysisState) => vocabulary(s.a),
-  overview: (s: AnalysisState) => overview(s.a, s.events, s.syncedAt),
+  vocabulary: (s: AnalysisState) => vocabulary(s.a, s.links),
+  overview: (s: AnalysisState) => overview(s.a, basicEvents(s.events), s.syncedAt),
+  overviewExtended: (s: AnalysisState) => overview(s.a, s.events, s.syncedAt),
   credentials: (s: AnalysisState) => credentials(s.a),
   ecosystem: (s: AnalysisState) => ecosystem(s.a, s.syncedAt),
   searchOptions: (s: AnalysisState) => s.search.options(),
   changes: (s: AnalysisState) => changes(s.events, {}, { offset: 0, limit: CHANGES_EVENTS }, (id) => !!s.a.rp(id)),
+  changesExtended: (s: AnalysisState) => changes(s.events, { extended: true }, { offset: 0, limit: CHANGES_EVENTS }, (id) => !!s.a.rp(id)),
   quality: (s: AnalysisState) => quality(s.issues, { offset: 0, limit: QUALITY_FINDINGS }),
 };
 
@@ -105,6 +110,7 @@ export class AnalysisService implements OnApplicationBootstrap {
   private readonly logger = new Logger(AnalysisService.name);
   private readonly history = new RegisterHistory();
   private readonly earlier?: EarlierChanges;
+  private readonly links: ServiceLinks;
   private model?: Model;
   private state?: AnalysisState;
   /** Serialised answers for `state`, least recently used first. */
@@ -117,6 +123,12 @@ export class AnalysisService implements OnApplicationBootstrap {
     private readonly sync: SyncService,
   ) {
     if (cfg.earlierChangesPath) this.earlier = JSON.parse(fs.readFileSync(cfg.earlierChangesPath, 'utf8')) as EarlierChanges;
+    const b = cfg.publicBaseUrl;
+    this.links = {
+      requestsFeed: `${b}/x/attestation-requests.atom`,
+      subscribe: cfg.notifications ? `${b}/ui#/subscribe` : null,
+      searchCsv: `${b}/x/search.csv`,
+    };
   }
 
   onApplicationBootstrap(): void {
@@ -189,8 +201,8 @@ export class AnalysisService implements OnApplicationBootstrap {
   }
 
   private stateOf(model: Model, n: number, syncedAt: string): AnalysisState {
-    this.history.read(this.log.upTo(n).slice(this.history.length));
-    const { earlier } = this;
+    this.history.read(this.log.upTo(n).slice(this.history.length), (sequence) => this.sync.isRemap(sequence));
+    const { earlier, links } = this;
     const events = this.history.events(
       (wrpId) => model.certificates.get(wrpId) ?? [],
       syncedAt,
@@ -198,18 +210,27 @@ export class AnalysisService implements OnApplicationBootstrap {
     );
     const meta: Meta = {
       apiVersion: API_VERSION,
-      state: sha256Hex(JSON.stringify([API_VERSION, ANALYSIS_RULES_VERSION, this.log.id, model.key, syncedAt, earlier])).slice(0, 16),
+      apiRevision: API_REVISION,
+      state: sha256Hex(JSON.stringify([API_VERSION, API_REVISION, ANALYSIS_RULES_VERSION, this.log.id, model.key, syncedAt, earlier, links])).slice(0, 16),
       hubSyncedAt: syncedAt,
       historySince: earlier?.since ?? this.log.bySequence(1)!.published_at,
       recordedStates: this.history.recordedStates(this.restated()) + (earlier?.states ?? 0),
       rulesVersion: ANALYSIS_RULES_VERSION,
     };
     const a = model.analytics;
-    return { model, meta, syncedAt, a, issues: model.issues, events, search: new RegisterSearch(model.index, events, model.issues) };
+    return { model, meta, links, syncedAt, a, issues: model.issues, events, search: new RegisterSearch(model.index, events, model.issues) };
   }
 
   /** The answer with the data `compute` gives; undefined when it gives none. Kept under `key` if there is one. */
   answer(key: string | undefined, compute: (s: AnalysisState) => unknown): Body | undefined {
+    return this.body(key, (s) => {
+      const data = compute(s);
+      return data === undefined ? undefined : JSON.stringify({ meta: s.meta, data } satisfies Answer<unknown>);
+    });
+  }
+
+  /** The same for an answer that is a text as it is. */
+  body(key: string | undefined, compute: (s: AnalysisState) => string | undefined): Body | undefined {
     const s = this.current();
     const known = key === undefined ? undefined : this.answers.get(key);
     if (known) {
@@ -217,10 +238,10 @@ export class AnalysisService implements OnApplicationBootstrap {
       this.answers.set(key!, known); // LRU
       return known;
     }
-    const data = compute(s);
-    if (data === undefined) return undefined;
-    const json = Buffer.from(JSON.stringify({ meta: s.meta, data } satisfies Answer<unknown>), 'utf8');
-    const body: Body = { json, hash: sha256Hex(json).slice(0, 32) };
+    const text = compute(s);
+    if (text === undefined) return undefined;
+    const bytes = Buffer.from(text, 'utf8');
+    const body: Body = { bytes, hash: sha256Hex(bytes).slice(0, 32) };
     if (key !== undefined) {
       if (this.answers.size >= CACHED_ANSWERS) this.answers.delete(this.answers.keys().next().value!);
       this.answers.set(key, body);

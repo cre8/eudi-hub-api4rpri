@@ -1,4 +1,4 @@
-import { API_VERSION, SEARCH_FILTERS } from '../src/lib/api-common.ts';
+import { API_REVISION, API_VERSION, SEARCH_FILTERS } from '../src/lib/api-common.ts';
 
 /**
  * Serves /api/* of the site from the mirror's /x/*. Everything else is a static file, for which the
@@ -42,7 +42,7 @@ const PAGE = ['offset', 'limit'];
 /** The resources of the contract with their parameters. Nothing else is passed on. */
 const PATHS: Record<string, readonly string[]> = {
   vocabulary: [],
-  'stats/overview': [],
+  'stats/overview': ['extended'],
   'stats/credentials': [],
   'stats/credential': ['id'],
   'stats/fields': ['family'],
@@ -52,7 +52,7 @@ const PATHS: Record<string, readonly string[]> = {
   uses: ['family', 'category', 'field', ...PAGE],
   search: [...SEARCH_FILTERS, ...PAGE],
   'search/options': [],
-  changes: ['topic', 'kind', 'month', ...PAGE],
+  changes: ['topic', 'kind', 'month', 'party', 'extended', ...PAGE],
   quality: [],
   'quality/findings': ['rule', ...PAGE],
 };
@@ -206,7 +206,7 @@ export function createWorker(tools: Tools) {
 
     const target = `${env.MIRROR_URL.replace(/\/+$/, '')}/x/${path}${query ? `?${query}` : ''}`;
     // With the version, a new site never gets an answer that was stored for the old one.
-    const key = `${url.origin}/api/${path}?v=${API_VERSION}${query ? `&${query}` : ''}`;
+    const key = `${url.origin}/api/${path}?v=${API_VERSION}.${API_REVISION}${query ? `&${query}` : ''}`;
 
     const stored = await tools.cache().match(key).catch(() => undefined);
     const age = stored ? Math.max(0, Math.floor((tools.now() - Number(stored.headers.get('x-stored-at'))) / 1000)) : Infinity;
