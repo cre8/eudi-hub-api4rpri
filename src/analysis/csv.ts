@@ -8,12 +8,12 @@ type Lang = 'en' | 'de';
 
 /**
  * One cell. Spreadsheets run a text that begins like a formula, and most texts here are written
- * by the registered parties, so such a text gets an apostrophe in front.
+ * by the registered parties, so such a text gets an apostrophe in front. A program can also split
+ * at another separator than the one of the file: hence the same within a text, and quotes for all of them.
  */
-function cell(value: string, separator: string): string {
-  const text = value.replace(/\r\n?/g, '\n');
-  const safe = /^[\s\p{Cf}]*[=+\-@|%\uFF1D\uFF0B\uFF0D\uFF20]/u.test(text) || /^[\t\n]/.test(text) ? `'${text}` : text;
-  return safe.includes(separator) || /["\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+function cell(value: string): string {
+  const safe = value.replace(/\r\n?/g, '\n').replace(/(^|[,;\t\n])(?=[\s\p{Cf}]*[=+\-@|%\uFF1D\uFF0B\uFF0D\uFF20])/gu, "$1'");
+  return /[",;\t\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
 const HEAD: Record<Lang, string[]> = {
@@ -76,5 +76,5 @@ export function csv(a: Analytics, matches: Match[], lang: Lang): string {
       ];
     });
   });
-  return `\uFEFF${[HEAD[lang], ...rows].map((r) => r.map((v) => cell(v, separator)).join(separator)).join('\r\n')}\r\n`;
+  return `\uFEFF${[HEAD[lang], ...rows].map((r) => r.map(cell).join(separator)).join('\r\n')}\r\n`;
 }

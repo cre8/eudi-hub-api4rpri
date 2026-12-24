@@ -115,11 +115,16 @@ try {
   const [first, ...others] = parties;
   hub.publish([{ ...first, certificates: first.certificates.map((c, i) => (i ? c : { ...c, ...revoked })) }, ...others]);
   await until('read the second state', async () => (await status()).log_head_sequence !== last);
-  code = await new Promise((resolve) => spawn(process.execPath, ['test/e2e.mjs'], { cwd: root, env: { ...process.env, BASE }, stdio: 'inherit' }).on('exit', (c) => resolve(c ?? 1)));
+  code = await new Promise((resolve) => spawn(process.execPath, ['test/e2e.mjs'], { cwd: root, env: { ...process.env, BASE, EXPECT_ALL_VERIFIED: '1' }, stdio: 'inherit' }).on('exit', (c) => resolve(c ?? 1)));
 } catch (err) {
   console.error(err);
 } finally {
-  service.kill();
+  // It must not write any more when its folder is deleted.
+  if (!exited) {
+    const gone = new Promise((r) => service.once('exit', r));
+    service.kill();
+    await gone;
+  }
   hub.server.close();
 }
 if (code) console.log(`---- log of the service\n${fs.readFileSync(logFile, 'utf8')}`);

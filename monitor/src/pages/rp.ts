@@ -143,13 +143,14 @@ function partyPage(v: Vocabulary, { data: rp, meta }: Received<Party>, changes: 
     ${history(v, changes)}`;
 }
 
-export const rpPage: PageModule<[Received<Party> | null, Received<Changes>]> = {
+export const rpPage: PageModule<[Received<Party> | null, Received<Changes> | null]> = {
   section: 'search',
-  load: (api, { id }) => Promise.all([orNull(api.party(id)), api.changes({ party: id }, { limit: HISTORY })]),
-  title: (_v, [party, changes]) => party?.data.name ?? changes.data.events.items[0]?.party.name ?? L('Not found', 'Nicht gefunden'),
+  // Without an id the changes would be those of everybody.
+  load: (api, { id }) => Promise.all([orNull(api.party(id)), id ? api.changes({ party: id }, { limit: HISTORY }) : null]),
+  title: (_v, [party, changes]) => party?.data.name ?? changes?.data.events.items[0]?.party.name ?? L('Not found', 'Nicht gefunden'),
   render: (v, [party, changes], { params }) =>
-    party ? partyPage(v, party, changes, params.field)
-    : changes.data.events.total ? goneParty(v, changes)
+    party && changes ? partyPage(v, party, changes, params.field)
+    : changes?.data.events.items.length ? goneParty(v, changes)
     : notFound(L('This relying party', 'Dieser vertrauende Beteiligte')),
   lists: { history: moreHistory },
 };

@@ -240,12 +240,12 @@ async function renderSubscribe(params) {
   const byType = new Map();
   for (const t of known) byType.set(t.type, { type: t.type, formats: [...((byType.get(t.type) || {}).formats || []), `${t.format}: ${t.wrp_count}`] });
   const wanted = params.getAll('type');
-  const other = wanted.filter((t) => !byType.has(t));
+  for (const t of wanted) if (!byType.has(t)) byType.set(t, { type: t, formats: [tr('not requested yet', 'noch nicht angefragt')] });
   const mail = o.channels.includes('email');
 
   const identifier = h('input', { type: 'text', name: 'identifier', value: params.get('identifier') || '', maxlength: '500', autocomplete: 'off' });
   const boxes = [...byType.values()].map((t) => ({ type: t.type, box: h('input', { type: 'checkbox', value: t.type, checked: wanted.includes(t.type) }), formats: t.formats }));
-  const otherType = h('input', { type: 'text', name: 'other', value: other[0] || '', maxlength: '500', autocomplete: 'off', spellcheck: 'false' });
+  const otherType = h('input', { type: 'text', name: 'other', maxlength: '500', autocomplete: 'off', spellcheck: 'false' });
   const radio = (v, text, on) => h('label', null, h('input', { type: 'radio', name: 'channel', value: v, checked: on }), text);
   const email = h('input', { type: 'email', name: 'email', autocomplete: 'email', maxlength: '254' });
   const url = h('input', { type: 'url', name: 'url', placeholder: 'https://', maxlength: '2000', autocomplete: 'off' });

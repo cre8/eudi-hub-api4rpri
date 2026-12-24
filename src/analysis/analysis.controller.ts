@@ -167,7 +167,9 @@ export class AnalysisController {
     if (lang !== 'en' && lang !== 'de') throw new ApiError(400, 'lang must be en or de');
     const filters = searchFilters(q);
     // The whole register is what most people download, and the largest table.
-    const key = Object.values(filters).some((v) => v?.trim()) ? undefined : `csv ${lang}`;
+    // A blank filter is one: only the text is trimmed, as in the search.
+    const whole = !filters.q?.trim() && !FILTERS.some((name) => filters[name]);
+    const key = whole ? `csv ${lang}` : undefined;
     const body = this.analysis.body(key, (s) => csv(s.a, s.search.matches(filters), lang))!;
     const date = this.analysis.current().syncedAt.slice(0, 10);
     this.send(req, res, body, 'text/csv', { 'Content-Disposition': `attachment; filename="eudi-register-${date}.csv"` });

@@ -224,7 +224,7 @@ ok(disc.x_extensions?.export_uri && disc.x_extensions.event_stream_uri && disc.x
   const by = (r) => certs.filter((c) => c.x_verification?.result === r).length;
   console.log(`certificate check: ${by('verified')} verified, ${by('issuer_unknown')} issuer unknown, ${by('failed')} failed`);
   ok(certs.every((c) => c.x_verification && typeof c.x_verification.subjectMatchesWrp === 'boolean'), 'every certificate has x_verification');
-  ok(by('verified') > 0, 'certificates verify against the CAs of the source');
+  ok(process.env.EXPECT_ALL_VERIFIED ? by('verified') === certs.length : by('verified') > 0, 'certificates verify against the CAs of the source');
   const ca = await get('/x/source-ca.pem');
   ok(ca.status === 200 && (await ca.text()).includes('BEGIN CERTIFICATE'), '/x/source-ca.pem');
 

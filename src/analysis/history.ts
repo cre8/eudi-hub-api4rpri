@@ -133,8 +133,11 @@ interface Seen {
   /** Every intended use and attestation ever recorded, with its latest data. */
   uses: Map<string, IntendedUse>;
   provides: Map<string, ProvidedAttestation>;
-  /** By credential family, when and with which type the party first asked for it. */
-  asked: Map<string, Pick<RegisterEvent, 'at' | 'source' | 'detail'>>;
+  /**
+   * By credential family, the uses that asked for it, with the type. `at` only for a credential that was
+   * added to a known use, and says when that was seen; otherwise the use's own date counts.
+   */
+  asked: Map<string, Map<string, { type: string; at?: string }>>;
 }
 
 /** For attestations of records without their ids: format, type and date stand in for the id, counted if the same comes twice. */
@@ -237,12 +240,9 @@ export class RegisterHistory {
     for (const u of after.uses) {
       const known = next.uses.get(u.id);
       for (const c of u.credentials) {
-        if (known?.credentials.some((k) => k.family === c.family)) continue;
-        // The register dates the use. A credential that is added to it later has only the time it was seen.
-        const added = known && !remapped;
-        const first = next.asked.get(c.family);
-        const when = added ? at : u.createdAt;
-        if (!first || when < first.at) next.asked.set(c.family, { at: when, source: added ? 'snapshot' : 'register', detail: c.type });
+        let asked = next.asked.get(c.family);
+        if (!asked) next.asked.set(c.family, (asked = new Map()));
+        if (!asked.has(u.id)) asked.set(u.id, { type: c.type, ...(known && !remapped ? { at } : {}) });
       }
       next.uses.set(u.id, u);
     }
@@ -279,7 +279,11 @@ export class RegisterHistory {
       .sort((a, b) => (order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : 0));
 
     const requests = parties.flatMap((p) =>
-      [...p.asked].map(([family, first]): RegisterEvent => ({ ...first, kind: 'credential-requested', rpId: p.latest.id, rpName: p.latest.name, family })),
+      [...p.asked].map(([family, uses]): RegisterEvent => {
+        const all = [...uses].map(([id, { type, at }]) => ({ at: at ?? p.uses.get(id)!.createdAt, source: at ? ('snapshot' as const) : ('register' as const), detail: type }));
+        const first = all.reduce((x, y) => (y.at < x.at ? y : x));
+        return { ...first, kind: 'credential-requested', rpId: p.latest.id, rpName: p.latest.name, family };
+      }),
     );
 
     return [...requests, ...registerEvents(dated, syncedAt), ...earlier.map((e) => ({ ...e, rpName: nameById.get(e.rpId) ?? e.rpName })), ...changes].sort((a, b) =>

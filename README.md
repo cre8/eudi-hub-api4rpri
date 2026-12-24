@@ -273,10 +273,12 @@ The resources below say what the register contains in aggregate. The [EUDI Hub M
 
 Two kinds of events are only given with `extended=true`, because readers of the first revision of the contract have no names for them:
 
-- `credential-requested`: a party asks for a credential for the first time, whatever its type and format (`family`). The date is that of the intended use. This is close to the [feed of new attestation requests](#new-attestation-requests), which compares exact types and formats and has only what is new since the log began.
+- `credential-requested`: a party asks for a credential for the first time, whatever its type and format (`family`). The date is that of the intended use; for a credential that is added to a use already in the log it is the time this service saw it (`source` is then `snapshot`). This is close to the [feed of new attestation requests](#new-attestation-requests), which compares exact types and formats and has only what is new since the log began.
 - `rp-changed`: name, contact, authority or another detail of a party is different. `changes` has the old and the new values; descriptions, email addresses and phone numbers are only named. What differs because the mapping of hub data changed is left out.
 
-**The table** can hold any text a party registers. A text that a spreadsheet would run as a formula begins with an apostrophe.
+The number of `parties` of a month, and the filter `changed` of the search that it leads to, always count these two kinds as well.
+
+**The table** can hold any text a party registers. A text that a spreadsheet would run as a formula begins with an apostrophe, also after a comma or semicolon within the text.
 
 ### Keeping the grouping current
 

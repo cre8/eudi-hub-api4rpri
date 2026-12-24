@@ -445,7 +445,7 @@ export interface Changes {
     /** YYYY-MM */
     month: string;
     total: number;
-    /** Parties registered now that have an event in the month, whatever the filters. */
+    /** Parties registered now that have an event of any kind in the month, whatever the filters and `extended`. */
     parties: number;
     /** Most first. */
     topics: { topic: Topic; total: number }[];

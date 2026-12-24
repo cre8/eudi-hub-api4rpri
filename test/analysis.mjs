@@ -370,6 +370,8 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'api4rpri-analysis-'));
   h.read([event(3, [asks('u1', '2026-02-01T10:00:00.000Z', pid('a'), { ...pid('a'), meta: { vctValues: ['urn:example:new'] } })])]);
   same('a credential that is added to a known use has the time it was seen', requested(h)[0], ['type:urn:example:new', 'urn:example:new', '2026-03-03', 'snapshot']);
   check('... and a removed use keeps its request', requested(h).length === 3);
+  h.read([event(4, [{ ...u2, createdAt: '2026-01-20T10:00:00.000Z' }, u1])]);
+  same('... and a date that the register corrects is corrected here', requested(h).at(-1), ['pid', 'eu.europa.ec.eudi.pid.1', '2026-01-20', 'register']);
   h.read([event(4, [u2, u1])]);
   check('a credential that is asked for again is not new', requested(h).length === 3);
 
@@ -389,16 +391,17 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'api4rpri-analysis-'));
 {
   // The table for spreadsheets.
   const party = (id, extra) => ({ id, wrpId: `DP:DE-${id}`, name: id, legalNames: [], country: 'DE', isPublic: false, status: 'active', authority: null, entitlements: [], certificates: [], provides: [], uses: [], roles: { issuer: false, verifier: false }, ...extra });
-  const evil = party('=HYPERLINK("http://x")', { legalNames: ['  +1', '@x'], uses: [{ id: 'u', status: 'valid', createdAt: '2026-02-01T10:00:00.000Z', purpose: { en: 'a, "b"; c\nd', de: '\u200B=1+1' }, categories: ['age'], privacyPolicy: null, credentials: [{ family: 'pid', type: PID, claims: [{ key: 'pid|birthdate', path: 'birthdate' }, { key: 'pid|address/postal_code', path: 'address/postal_code' }] }] }] });
+  const evil = party('=HYPERLINK("http://x")', { legalNames: ['  +1', '@x'], authority: { name: 'fine;=40+2;\u200B@y' }, uses: [{ id: 'u', status: 'valid', createdAt: '2026-02-01T10:00:00.000Z', purpose: { en: 'a, "b"; c\nd', de: '\u200B=1+1' }, categories: ['age'], privacyPolicy: null, credentials: [{ family: 'pid', type: PID, claims: [{ key: 'pid|birthdate', path: 'birthdate' }, { key: 'pid|address/postal_code', path: 'address/postal_code' }] }] }] });
   const rps = [evil, party('Idle')];
   const a = new Analytics({ rps, families: [{ id: 'pid', label: 'PID', labelDe: 'PID', types: [PID] }] });
   const matches = rps.map((rp) => ({ rp, uses: rp.uses }));
   const [en, de] = ['en', 'de'].map((lang) => csv(a, matches, lang));
   check('the table begins with a byte order mark and has one line per use, or one per party without any', en.startsWith('\uFEFFOrganisation,Legal names,') && en.endsWith('\r\n') && en.split('\r\n').length === 4 && en.split('\r\n')[2].startsWith('Idle,'));
-  check('a text cannot run as a formula', en.includes('"\'=HYPERLINK(""http://x"")"') && en.includes('"\'  +1, @x"') && en.includes("'\u200B=1+1"));
+  check('a text cannot run as a formula, also where a program splits it at another separator', en.includes('"\'=HYPERLINK(""http://x"")"') && en.includes('"\'  +1,\' @x"') && en.includes('"fine;\'=40+2;\'\u200B@y"') && en.includes("'\u200B=1+1"));
   check('separators, quotes and line breaks are quoted', en.includes('"a, ""b""; c\nd"'));
-  check('German has semicolons and German names', de.startsWith('\uFEFFOrganisation;Rechtliche Namen;') && de.includes(';Geburtsdatum, Postleitzahl;birthdate, address/postal_code;') && de.includes(';2026-02-01;'));
+  check('German has semicolons and German names', de.startsWith('\uFEFFOrganisation;Rechtliche Namen;') && de.includes(';"Geburtsdatum, Postleitzahl";"birthdate, address/postal_code";') && de.includes(';2026-02-01;'));
   const columns = (line) => line.replace(/"(?:[^"]|"")*"/g, '').split(';').length;
+  check('no separator of a spreadsheet is outside quotes, but the one of the file', !/[;\t]/.test(en.replace(/"(?:[^"]|"")*"/g, '')) && !/[,\t]/.test(de.replace(/"(?:[^"]|"")*"/g, '')));
   same('every line has all columns', de.split('\r\n').slice(0, 3).map(columns), [21, 21, 21]);
 }
 {
@@ -596,6 +599,7 @@ try {
     const r = await fetch(live.base + p);
     return { r, lines: Buffer.from(await r.arrayBuffer()).toString('utf8').split('\r\n').slice(0, -1) };
   };
+  check('a blank filter finds nothing, and is not taken for the whole table', (await table('/x/search.csv?family=%20')).lines.length === 1);
   const whole = await table('/x/search.csv');
   check('the table has every match, not one page', whole.r.status === 200 && whole.r.headers.get('content-type') === 'text/csv; charset=utf-8' && whole.r.headers.get('content-disposition') === 'attachment; filename="eudi-register-2026-06-10.csv"' && whole.lines.length === 1 + uses, String(whole.lines.length));
   check('... of the search, with the uses that meet the filters', (await table('/x/search.csv?asks=mdl')).lines.length === 1 + N / 3 && (await table('/x/search.csv?q=xyzzyqq&lang=de')).lines.length === 1 && (await table('/x/search.csv?category=age')).lines.length === 1 + N);
