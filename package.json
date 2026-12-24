@@ -10,25 +10,34 @@
     "dev": "tsc -p tsconfig.json && node dist/main.js",
     "test:e2e": "npm run build && node test/e2e.mjs",
     "test:crash": "npm run build && node test/crash.mjs",
+    "test:notify": "npm run build && node test/notify.mjs",
+    "test:subscriptions": "npm run build && node test/subscriptions.mjs",
     "test:sync": "npm run build && node test/sync.mjs",
     "test:analysis": "npm run build && node test/analysis.mjs",
     "test:verify": "npm run build && node test/verify.mjs",
     "verify": "node tools/api4rpri-verify.mjs"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12"
   },
   "dependencies": {
     "@nestjs/common": "^11.2.14",
     "@nestjs/core": "^11.2.14",
+    "@nestjs/event-emitter": "^12.0.4",
+    "@nestjs/mail": "^1.0.1",
     "@nestjs/platform-express": "^11.2.14",
+    "@nestjs/schedule": "^12.0.5",
+    "@nestjs/throttler": "^6.8.0",
     "@peculiar/x509": "^3.1.0",
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.15.1",
     "minisearch": "^7.2.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
     "yaml": "^2.9.1"
   },
   "devDependencies": {
+    "@nestjs/testing": "^11.2.15",
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.12",
     "ajv": "^8.20.0",

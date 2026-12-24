@@ -132,6 +132,8 @@ same('names of built-in members are ordinary field names', [paths('dc+sd-jwt', '
   same('connects issuers and askers to a credential, once per party', g.edges.map((e) => [g.parties[e.party].id, e.family, e.kind]), [['issuer', 'pid', 'issues'], ['shop', 'pid', 'asks']]);
   const u = graphOf(party('uni', ['student-id'], ['student-id']), party('idle', [], []));
   same('a party that issues and asks has both connections; one without credentials is unlinked', [u.edges.map((e) => e.kind), u.unlinked], [['issues', 'asks'], { total: 1, items: [{ id: 'idle', name: 'idle' }] }]);
+  const vague = { ...party('vague', [], ['x']), uses: [{ credentials: [] }] };
+  same('parties whose use names no credential come before those without a role', graphOf(party('idle', [], []), vague).unlinked.items.map((p) => p.id), ['vague', 'idle']);
   same('credentials nobody asks for come first', graphOf(party('shop', [], ['pid']), party('city', ['pass'], [])).edges.map((e) => e.family), ['pass', 'pid']);
   same('an empty register gives an empty graph', graphOf(), { parties: [], edges: [], hidden: 0, unlinked: { total: 0, items: [] } });
   const many = graphOf(...Array.from({ length: 230 }, (_, i) => party(`p${i}`, i % 23 === 0 ? ['pass'] : [], ['pid'])));

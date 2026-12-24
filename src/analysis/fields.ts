@@ -125,6 +125,9 @@ export function fieldLabel(key: string, lang: 'en' | 'de'): string {
   return label ? label[lang === 'de' ? 1 : 0] : path;
 }
 
+/** All plain names by path, for keys that no register entry has. */
+export const FIELD_NAMES = Object.fromEntries(Object.entries(LABELS).map(([path, [en, de]]) => [path, { en, de }]));
+
 /** True when the field has a plain name, so the registered path is worth showing next to it. */
 export const hasFieldLabel = (key: string) => fieldLabel(key, 'en') !== pathOfKey(key);
 

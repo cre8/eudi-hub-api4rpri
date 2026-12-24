@@ -35,10 +35,11 @@ interface SyncState {
    */
   missing?: Record<string, MissingWrp>;
   /**
-   * published_at of the batches that only restate, with what a new mapping
-   * adds, the records the log already had: no new state of the register.
+   * Sequence numbers of the events appended because the mapping changed. They
+   * are new to the log, but say nothing new about the register. `restates`:
+   * certainly nothing, the records only gain what the new mapping adds.
    */
-  restated?: string[];
+  remaps?: Array<{ from: number; to: number; restates?: true }>;
 }
 
 /**
@@ -130,6 +131,11 @@ export class SyncService implements OnApplicationShutdown {
     return { ...this.state };
   }
 
+  /** The event was appended because the mapping changed, not (or not only) because the register did. */
+  isRemap(sequence: number): boolean {
+    return (this.state.remaps ?? []).some((r) => sequence >= r.from && sequence <= r.to);
+  }
+
   /** Runs one synchronisation; concurrent calls share the running one. */
   syncNow(): Promise<void> {
     this.running ??= this.run().finally(() => (this.running = undefined));
@@ -150,7 +156,7 @@ export class SyncService implements OnApplicationShutdown {
         this.state.lastError = undefined;
         this.state.lastAppended = 0;
       } else {
-        const appended = this.apply(snap);
+        const appended = this.apply(snap, !current);
         this.state = {
           ...this.state,
           etag: snap.etag,
@@ -174,7 +180,7 @@ export class SyncService implements OnApplicationShutdown {
     return m.snapshots >= this.cfg.cancelAfterSnapshots && Date.now() - Date.parse(m.since) >= this.cfg.cancelAfterHours * 3_600_000;
   }
 
-  private apply(snap: HubSnapshot): number {
+  private apply(snap: HubSnapshot, remap: boolean): number {
     const today = isoDate(Date.now());
     const recordEvents: NewEvent[] = [];
     const issueEvents: Array<NewEvent & { _order: string }> = [];
@@ -182,7 +188,7 @@ export class SyncService implements OnApplicationShutdown {
     const seen = new Set<string>();
     const nextRecords = new Map<string, RecordContent>();
     // With another mapping than last time: whether the records only gain what it adds.
-    let restates = this.events.head > 0 && this.state.mappingVersion !== MAPPING_VERSION;
+    let restates = remap && this.events.head > 0;
 
     for (const w of snap.wrps) {
       const wrpId = wrpIdOf(w);
@@ -287,11 +293,16 @@ export class SyncService implements OnApplicationShutdown {
 
     issueEvents.sort((a, b) => (a._order < b._order ? -1 : a._order > b._order ? 1 : 0));
     const batch: NewEvent[] = [...recordEvents, ...issueEvents.map(({ _order, ...e }) => e), ...revokeEvents];
+    if (remap && batch.length) {
+      // Saved before the events, so that they never appear without the mark. Marks beyond
+      // the head are left over from a batch that was not written.
+      const from = this.events.head + 1;
+      const mark = { from, to: this.events.head + batch.length, ...(restates && batch.length === recordEvents.length ? { restates: true as const } : {}) };
+      this.state.remaps = [...(this.state.remaps ?? []).filter((r) => r.to < from), mark];
+      writeFileAtomic(this.stateFile, JSON.stringify(this.state, null, 2));
+    }
     const appended = this.events.append(batch);
     this.state.missing = Object.keys(missing).length ? missing : undefined;
-    if (appended.length && restates && appended.length === recordEvents.length) {
-      this.state.restated = [...(this.state.restated ?? []), appended[0].published_at];
-    }
 
     for (const [k, v] of nextRecords) this.records.set(k, v);
     for (const e of appended) {

@@ -14,7 +14,7 @@ import type {
   Role,
   Vocabulary,
 } from './contract';
-import { CLAIM_PARENTS, childrenOf, fieldGroup, fieldLabel, hasFieldLabel, isAgeCheck } from './fields';
+import { CLAIM_PARENTS, FIELD_NAMES, childrenOf, fieldGroup, fieldLabel, hasFieldLabel, isAgeCheck } from './fields';
 import { revokedBy } from './history';
 import { QUALITY_RULES } from './quality';
 import type { RegisterEvent } from './types';
@@ -92,6 +92,7 @@ export function vocabulary(a: Analytics): Vocabulary {
         ...(parts ? { parts } : {}),
       };
     }),
+    fieldNames: FIELD_NAMES,
     categories: [...CATEGORIES, OTHER_CATEGORY].map((c) => ({ id: c.id, label: { en: c.label, de: c.labelDe } })),
     qualityRules: Object.entries(QUALITY_RULES).map(([id, label]) => ({ id, label })),
     claimAliases,
@@ -338,11 +339,14 @@ function graphOf(a: Analytics): EcosystemStats['graph'] {
   const kept = new Set([...linked].sort((x, y) => connections.get(y.id)! - connections.get(x.id)!).slice(0, GRAPH_PARTIES));
   const parties = linked.filter((rp) => kept.has(rp));
   const position = new Map(parties.map((rp, i) => [rp.id, i]));
+  // Those with a use that names no credential first: when the list is cut, the rest are all in the search for role=none.
+  const unlinked = a.rps.filter((rp) => !connections.has(rp.id));
+  const [asking, idle] = [unlinked.filter((rp) => rolesOf(rp) !== 'none'), unlinked.filter((rp) => rolesOf(rp) === 'none')];
   return {
     parties: parties.map(partyRef),
     edges: edges.filter((e) => position.has(e.id)).map((e) => ({ party: position.get(e.id)!, family: e.family, kind: e.kind })),
     hidden: linked.length - parties.length,
-    unlinked: partyList(a, a.rps.filter((rp) => !connections.has(rp.id)).map((rp) => rp.id)),
+    unlinked: partyList(a, [...asking, ...idle].map((rp) => rp.id)),
   };
 }
 

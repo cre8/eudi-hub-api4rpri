@@ -82,8 +82,7 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r));
 
 /** Configuration with a new data directory. */
 const config = (env) => loadConfig({ DATA_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'api4rpri-sync-')), HUB_BASE_URL: `http://127.0.0.1:${server.address().port}`, PUBLIC_BASE_URL: 'http://mirror.test', SOURCE_CA_URLS: '', ...env });
-// Checks 1 to 11 are about the number of snapshots; the minimum time has its own (12).
-let cfg = config({ CANCEL_AFTER_HOURS: '0' });
+let cfg = config({});
 const signer = new SignerService(cfg);
 await signer.init();
 
@@ -130,7 +129,16 @@ publish(range(120).slice(13));
 await sync.syncNow();
 check('snapshot without 13 of 120 WRPs is refused', log.head === 120 && /refused/.test(sync.status().lastError ?? ''));
 
-// 6. One absent WRP: cancelled only with the third snapshot in a row.
+/** Restarts the service as if the WRP had been absent for that many hours. */
+function absentFor(wrpId, hours) {
+  const file = path.join(cfg.dataDir, 'sync.json');
+  const state = JSON.parse(fs.readFileSync(file, 'utf8'));
+  state.missing[wrpId].since = new Date(Date.now() - hours * 3600_000).toISOString();
+  fs.writeFileSync(file, JSON.stringify(state));
+  ({ log, sync } = start());
+}
+
+// 6. One absent WRP: cancelled only after three snapshots in a row and 48 hours.
 const without0 = () => range(120).slice(1);
 publish(without0());
 await sync.syncNow();
@@ -140,13 +148,25 @@ check('the same snapshot read again is not counted twice', sync.status().missing
 publish(without0());
 await sync.syncNow();
 check('absent from 2 snapshots: not cancelled', log.head === 120 && sync.status().missing?.[idOf(0)]?.snapshots === 2);
+absentFor(idOf(0), 100);
+await sync.syncNow(); // no new snapshot
+check('absent for long, but from 2 snapshots only: not cancelled', log.head === 120 && sync.status().missing?.[idOf(0)]?.snapshots === 2 && !sync.status().lastError);
+absentFor(idOf(0), 4);
 
 // 7. The count survives a restart.
 ({ log, sync } = start());
 check('absence count survives a restart', sync.status().missing?.[idOf(0)]?.snapshots === 2);
 publish(without0());
 await sync.syncNow();
-check('absent from 3 snapshots: recorded as cancelled', log.head === 121 && statusOf(log, idOf(0)) === 'cancelled' && !sync.status().missing);
+check('absent from 3 snapshots within hours: not cancelled', log.head === 120 && sync.status().missing?.[idOf(0)]?.snapshots === 3);
+absentFor(idOf(0), 47);
+publish(without0());
+await sync.syncNow();
+check('absent for 47 hours: not cancelled', log.head === 120 && sync.status().missing?.[idOf(0)]?.snapshots === 4);
+absentFor(idOf(0), 48);
+publish(without0());
+await sync.syncNow();
+check('absent for 48 hours: recorded as cancelled', log.head === 121 && statusOf(log, idOf(0)) === 'cancelled' && !sync.status().missing);
 publish(without0());
 await sync.syncNow();
 check('a cancelled WRP is not cancelled again', log.head === 121);
@@ -322,18 +342,18 @@ mock.timers.reset();
     fs.writeFileSync(state, JSON.stringify({ ...JSON.parse(fs.readFileSync(state, 'utf8')), mappingVersion: 2 }));
     ({ log, sync } = start());
   };
+  const restating = () => sync.status().remaps.filter((r) => r.restates);
   await earlierVersion();
   publish([{ ...before[0], certificates: [] }, wrp(1)]);
   await sync.syncNow();
-  const at = log.bySequence(3)?.published_at;
-  check('a record that only gains members is marked as restated', log.head === 3 && JSON.stringify(sync.status().restated) === JSON.stringify([at]), JSON.stringify(sync.status().restated));
+  check('a record that only gains members is marked as restated', log.head === 3 && JSON.stringify(restating()) === '[{"from":3,"to":3,"restates":true}]', JSON.stringify(sync.status().remaps));
   publish([{ ...before[0], displayName: 'New name' }, wrp(1)]);
   await sync.syncNow();
-  check('... a later change is not, and the mark stays', log.head === 4 && sync.status().restated.length === 1);
+  check('... a later change is not, and the mark stays', log.head === 4 && restating().length === 1);
   await earlierVersion();
   publish([before[0], { ...wrp(1), displayName: 'New name' }]);
   await sync.syncNow();
-  check('... nor a batch that also has a change of the register', log.head === 4 && !sync.status().restated);
+  check('... nor a batch that also has a change of the register', log.head === 4 && sync.isRemap(3) && !restating().length);
 }
 
 server.close();

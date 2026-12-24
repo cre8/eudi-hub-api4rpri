@@ -118,6 +118,7 @@ const VOCABULARY = obj({
   ),
   categories: list(obj({ id: str, label: ref('Label') })),
   qualityRules: list(obj({ id: str, label: ref('Label') })),
+  fieldNames: described({ type: 'object', additionalProperties: ref('Label') }, 'Plain names by path, for fields that are not in `fields` (any more).'),
   claimAliases: described({ type: 'object', additionalProperties: str }, '`<family>|<registered name>` to the path it is counted under.'),
 });
 

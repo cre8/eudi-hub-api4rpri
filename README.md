@@ -11,6 +11,8 @@ npm run build
 PORT=3486 PUBLIC_BASE_URL=http://localhost:3486 npm start
 BASE=http://localhost:3486 node test/e2e.mjs   # about 160 checks against a running instance
 node test/sync.mjs                             # sync guards against a fake hub
+node test/notify.mjs                           # new attestation requests: detection and feed
+node test/subscriptions.mjs                    # webhook and e-mail subscriptions
 node test/verify.mjs                           # verification helper against the service's Merkle tree
 node test/analysis.mjs                         # analysis resources against a fake hub (needs no running instance)
 ```
@@ -25,13 +27,14 @@ The target server runs rootless Podman 5.4 with Quadlet: one folder per project 
 |---|---|
 | `eudi-hub-api4rpri.container` | the service with `ghcr.io/cre8/eudi-hub-api4rpri:latest`, on `root_tr.network`, Traefik labels for `registrar.eudi-wallet.dev`, health check, `Restart=always`, `AutoUpdate=registry` |
 | `eudi-hub-api4rpri.volume` | volume `eudi-hub-api4rpri-data` for `/data` |
+| `eudi-hub-api4rpri-notify.volume` | volume `eudi-hub-api4rpri-notify` for `/notify` (subscriptions, not backed up) |
 | `eudi-hub-api4rpri.env.example` | the application settings (see Configuration) |
 
 On the server, as the user that runs the other containers (no checkout needed):
 
 ```bash
 mkdir -p ~/.config/containers/systemd/eudi-hub-api4rpri && cd ~/.config/containers/systemd/eudi-hub-api4rpri
-for f in eudi-hub-api4rpri.container eudi-hub-api4rpri.volume eudi-hub-api4rpri.env.example; do
+for f in eudi-hub-api4rpri.container eudi-hub-api4rpri.volume eudi-hub-api4rpri-notify.volume eudi-hub-api4rpri.env.example; do
   curl -fsSLO https://raw.githubusercontent.com/cre8/eudi-hub-api4rpri/main/deploy/quadlet/eudi-hub-api4rpri/$f
 done
 mv eudi-hub-api4rpri.env.example eudi-hub-api4rpri.env && chmod 600 eudi-hub-api4rpri.env
@@ -77,19 +80,24 @@ The event log is written so that a crash, a kill or a full disk never leaves it 
 |---|---|---|
 | `PUBLIC_BASE_URL` | `http://localhost:$PORT` (env file: `https://registrar.eudi-wallet.dev`) | API base URL = register identifier (`registry_uri`, `iss`) |
 | `HUB_BASE_URL` | `https://api.eudi-hub.gov.de/transparency` | Source |
-| `SYNC_INTERVAL_MS` | `3600000` | Polling interval (the hub publishes several snapshots a day; ETag makes unchanged polls cheap) |
+| `SYNC_INTERVAL_MS` | `3600000` | Polling interval (the hub publishes a new snapshot about every two hours; ETag makes polls in between cheap) |
 | `DATA_DIR` | `./data` | Event log (`events.jsonl`), log identity, sync state, keys |
 | `REGISTRAR_ID`, `REGISTER_COUNTRY` | `DE-EUDI-HUB-MIRROR`, `DE` | Discovery document. As a mirror, do not use the hub's own identifier |
 | `MIRROR_OPERATOR` | – | Who runs the mirror, shown in `x_mirror.operator` |
 | `OPERATED_FOR_REGISTRAR` | `false` | `true` only when the service is run by the registrar or on its behalf: removes the mirror notice (see Mirror notice) and makes `DE-EUDI-HUB` the default `REGISTRAR_ID` |
-| `CANCEL_AFTER_SNAPSHOTS` | `3` | A WRP is recorded as cancelled after it was absent from this many hub snapshots in a row, and for at least `CANCEL_AFTER_HOURS` |
-| `CANCEL_AFTER_HOURS` | `48` | The least time in hours (0 to 8760) between the first snapshot without the WRP and the cancellation. `0`: only the number of snapshots counts |
+| `CANCEL_AFTER_SNAPSHOTS` | `3` | A WRP is recorded as cancelled after it was absent from this many hub snapshots in a row, and for `CANCEL_AFTER_HOURS` |
+| `CANCEL_AFTER_HOURS` | `48` | The least time a WRP must be absent before it is recorded as cancelled. `0`: only the snapshots count |
 | `MAX_MISSING_PERCENT` | `10` | A hub snapshot is refused when more than this share of the registered WRPs (but at least one) is newly absent from it |
 | `DEFAULT_SERVICE_IDENTIFIER` | `default` | `serviceIdentifier` of the one service built per WRP |
 | `SOURCE_CA_URLS` | the hub's `root.pem`, `access-certificates.pem` and `registration-certificates.pem` under `https://eudi-hub.gov.de/trust/` | Comma-separated URLs of the CA certificates of the source (PEM or DER), read at every sync and kept in `DATA_DIR/source-ca.pem`. Empty: none are read |
 | `SOURCE_CA_PATH` | – | PEM bundle with further CA certificates of the source |
 | `EARLIER_CHANGES_PATH` | `assets/earlier-changes.json` for the default `HUB_BASE_URL`, otherwise empty | JSON file with changes of the register seen before the event log began, added to `/x/changes` (see Analysis). Empty: none. The service does not start when the file is missing |
 | `SIGNING_KEY_PATH`, `SIGNING_CHAIN_PATH`, `TRUST_ANCHOR_PATH` | – | PEM files of a real signing key; otherwise a local trust anchor and signing certificate are generated in `DATA_DIR/keys` |
+| `NOTIFICATIONS_ENABLED` | `false` | `true` turns on webhook and e-mail subscriptions (see Notifications) |
+| `NOTIFY_DATA_DIR` | `./notify` (image: `/notify`) | Subscriptions and the key of their tokens. Must not be in `DATA_DIR` |
+| `SMTP_URL`, `MAIL_FROM` | – | Mail relay (`smtp://user:password@host:587` with STARTTLS, or `smtps://…:465`) and sender. Without them only webhooks are offered |
+| `PRIVACY_NOTICE_URL` | – | Linked where people subscribe and in every mail. Required with `SMTP_URL` |
+| `MAX_SUBSCRIPTIONS` | `1000` | Total limit, including unconfirmed ones |
 
 ## How it works
 
@@ -114,7 +122,7 @@ An event can never be removed from the log, so a bad answer of the hub must not 
 
 - **Incomplete answers are refused.** The list must have as many WRPs as its own `pagination.total`, and every page must be of the same snapshot.
 - **Mass disappearance is refused.** When more than `MAX_MISSING_PERCENT` of the WRPs with a registration that is not cancelled are newly absent (an empty list, for example), the sync fails and no event is written. `/status` shows the reason in `sync.lastError`, and the next poll tries again. If that many WRPs really left the register, raise `MAX_MISSING_PERCENT` until the snapshot is applied. WRPs that an accepted snapshot already missed do not count again: while they wait for their cancellation, a few departures at a time would add up to a refusal that never ends.
-- **Cancellation waits.** A WRP that the hub no longer lists is recorded as cancelled only after `CANCEL_AFTER_SNAPSHOTS` different hub snapshots in a row, and not before `CANCEL_AFTER_HOURS` have passed since it was first absent. The hub publishes several snapshots a day, so three of them can be a few hours. Until then `/status` lists it under `sync.missing` with that time and the number of snapshots; both survive a restart. If it comes back, nothing is recorded.
+- **Cancellation waits.** A WRP that the hub no longer lists is recorded as cancelled only after `CANCEL_AFTER_SNAPSHOTS` different hub snapshots in a row **and** at least `CANCEL_AFTER_HOURS` after it was first absent. The hub publishes about every two hours, also when nothing changed, so the snapshots alone would be over in four hours. They still count, so that a hub that stops publishing cancels nobody. Until then `/status` lists it under `sync.missing`. If it comes back, nothing is recorded.
 - **An announced revocation is not a revocation.** The hub can give a certificate a `revokedAt` in the future while its status is still `valid`. `certificate_revoked` is appended only when the status is `revoked`; until then the date is in `x_source` (see Extensions).
 - **Unknown statuses are not cancellations.** `active`, `suspend…` and `cancelled`/`canceled`/`revoked`/`withdrawn`/`terminated`/`deregistered` are mapped. With any other hub status a registered WRP keeps its recorded status, and a new WRP is not recorded until its status is known. Both are logged as warnings.
 
@@ -147,6 +155,7 @@ None of this is part of EN 319 486. Resources are under `/x`, members are named 
 | **Download** | `GET /x/export` lists the files of a register state with URL, size and SHA-256; as a signed statement it vouches for them. `wrp.jsonl` has one WRP per line. The URL names a fixed state, so the file never changes |
 | **Event stream** | `GET /x/events/stream` (Server-Sent Events): new events as they are published. `after_sequence` or `Last-Event-ID` replays everything after a sequence number, so a client that reconnects misses nothing |
 | **Feed** | `GET /x/feed.atom`: the latest 50 events, optionally `?wrp_id=` |
+| **New attestation requests** | `GET /x/attestation-requests.atom`: an entry when a WRP requests a `vct` or doctype for the first time. Optional `?identifier=` (wrpId or another identifier, also one that is not registered yet), `credentialMeta=` (up to 20 times: any of them) and `credentialFormat=`. See below |
 | **Analysis** | Statistics, search, history and data quality of the register, see [Analysis](#analysis) |
 | **Page for people** | `/ui`: search, and one page per WRP with its registration, intended uses and certificates. A browser that opens `/` is sent there |
 | **Verification helper** | `tools/api4rpri-verify.mjs`, see below |
@@ -156,7 +165,45 @@ How the hub data gets there:
 - **`x_source` is part of the registration record**, so it is in the log and every earlier state has it. A change of the hub's intended uses is therefore a new record, and so is a new, changed or withdrawn revocation date. When an announced revocation takes effect as announced, only `certificate_revoked` is added. The first sync after an upgrade from a version without some of these members writes one new record for every WRP that has data for them.
 - **`earliestKnownAt`** is the earliest time the hub data carries for the WRP: creation of an intended use or provided attestation, or the start of validity of a certificate. The hub publishes no registration date, so this is an upper bound: the WRP was registered no later. `firstRegisteredAt` stays the time this service first saw it.
 - **`x_verification` covers signatures only**: that an access certificate was issued by one of the hub's CAs, and that a registration certificate was signed with a certificate one of them issued. Period of validity and revocation are in `status`. CA certificates are only ever added, so a result can change from `issuer_unknown` to `verified` and never back. The CA certificates are read from the hub's website over TLS; this is the same trust as reading the register data from the hub.
-- **There are no webhooks.** The API is read-only (API-5.1.1-05), and a webhook needs a way to register one.
+- **The API is read-only** (API-5.1.1-05). The one exception is `/x/subscriptions`, and only when notifications are turned on.
+
+### New attestation requests
+
+`/x/attestation-requests.atom` is derived from the event log. A request is new when a WRP requests a type, in one format, that it did not request before. The types are read from the registration certificates and from the hub's own list of intended uses, so a request without a registration certificate counts too and is marked.
+
+- No entry: renewed certificates, further claims of a type already requested, a type dropped and requested again, cancelled WRPs, and revoked or expired certificates.
+- What was in the register at the first sync is not new, nor is what a sync adds only because the mapping changed. `sync.json` keeps the sequence numbers of such syncs (`remaps`).
+- Values are compared exactly. The PID, for example, is requested under several types: `urn:eudi:pid:de:1`, `eu.europa.ec.eudi.pid.1` and others.
+- An unknown parameter is an error, because a filter with a typing error in its name would match everything.
+
+### Notifications
+
+With `NOTIFICATIONS_ENABLED=true`, people and systems can subscribe to new attestation requests, by webhook or by e-mail. The filter is the one of the feed. Design and decisions: [docs/proposals/notifications.md](docs/proposals/notifications.md).
+
+People use "Notify me" in `/ui`. For a webhook:
+
+```bash
+curl https://registrar.eudi-wallet.dev/x/subscriptions -H 'Content-Type: application/json' \
+  -d '{"channel":"webhook","url":"https://example.com/hook","filter":{"credentialMeta":["urn:eudi:pid:de:1"]}}'
+```
+
+| Request | Purpose |
+|---|---|
+| `GET /x/subscriptions` | channels that are offered |
+| `POST /x/subscriptions` | subscribe |
+| `GET`, `DELETE /x/subscriptions/{id}` | read or delete a webhook, with `Authorization: Bearer <token>` |
+| `POST /x/subscriptions/{id}/confirm`, `…/unsubscribe` | used by the links in mails |
+| `GET /x/attestation-types` | the types requested today, with the number of WRPs (always on) |
+
+- **Webhook:** the URL first receives a message of type `verification` and has to return its `challenge`, as plain text or as `{"challenge": "…"}`. The answer to the subscriber has the token, once. Only `https` on port 443 and public addresses are accepted, and redirects are not followed.
+- **E-mail:** double opt-in. An unconfirmed address is deleted after 48 hours, and unsubscribing deletes it at once.
+- **Delivery** is at least once: drop duplicates by the `id` of a match. A failed delivery is repeated after 1, 5 and 30 minutes, then after 2, 6 and every 12 hours. After 7 days the subscription is paused, and 30 days later deleted.
+- **Signature:** `X-Api4rpri-Signature` is a detached JWS (RFC 7515, appendix F) over the exact body. Insert the base64url of the body between the two dots and check it like a signed statement. Also check that `url` in the body is your own.
+- **Limits:** 10 new subscriptions per client address and hour, 3 confirmation mails per address and day, 20 new webhooks per host and hour. The client address comes from `X-Forwarded-For` of a proxy on a private network. If Traefik does not see the real address (possible with rootless Podman), all clients share these limits.
+- **Bounces** that arrive later are not detected.
+- `/status` shows how many subscriptions are active, pending, paused and failing.
+
+To turn it on, the server needs the units `eudi-hub-api4rpri-notify.volume` and the changed `.container`; without that volume the subscriptions are lost at the next update of the image. For e-mail, SPF, DKIM and DMARC have to be set up for the domain in `MAIL_FROM`, and the operator has to provide the privacy notice.
 
 ### Verification helper
 

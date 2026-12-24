@@ -105,6 +105,8 @@ export interface Vocabulary {
   families: FamilyInfo[];
   /** Every field some intended use reaches or registers, and every whole entry with its parts. */
   fields: FieldInfo[];
+  /** Plain names by path, for fields that are not in `fields` (any more). */
+  fieldNames: Record<string, Label>;
   /** In their fixed order, `other` last. */
   categories: { id: string; label: Label }[];
   /** In the order the data quality page lists them. */

@@ -1,10 +1,11 @@
 import { Inject, Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import { OnEvent } from '@nestjs/event-emitter';
 import * as fs from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { ApiError } from '../common/api-error';
 import { isoMs, sha256Hex } from '../common/util';
 import { APP_CONFIG, AppConfig } from '../config';
-import { EventLogService } from '../log/event-log.service';
+import { EventLogService, LOG_APPENDED } from '../log/event-log.service';
 import { deriveRegister } from '../register/derive';
 import { RegisterService } from '../register/register.service';
 import { SyncService } from '../sync/sync.service';
@@ -116,10 +117,14 @@ export class AnalysisService implements OnApplicationBootstrap {
     private readonly sync: SyncService,
   ) {
     if (cfg.earlierChangesPath) this.earlier = JSON.parse(fs.readFileSync(cfg.earlierChangesPath, 'utf8')) as EarlierChanges;
-    this.log.onAppend(() => this.warm());
   }
 
   onApplicationBootstrap(): void {
+    this.warm();
+  }
+
+  @OnEvent(LOG_APPENDED)
+  onAppended(): void {
     this.warm();
   }
 
@@ -178,6 +183,11 @@ export class AnalysisService implements OnApplicationBootstrap {
     return this.state;
   }
 
+  /** Times of the batches that only restate records after a change of the mapping: no register states of their own. */
+  private restated(): string[] {
+    return (this.sync.status().remaps ?? []).flatMap((r) => (r.restates && this.log.bySequence(r.from)?.published_at) || []);
+  }
+
   private stateOf(model: Model, n: number, syncedAt: string): AnalysisState {
     this.history.read(this.log.upTo(n).slice(this.history.length));
     const { earlier } = this;
@@ -191,7 +201,7 @@ export class AnalysisService implements OnApplicationBootstrap {
       state: sha256Hex(JSON.stringify([API_VERSION, ANALYSIS_RULES_VERSION, this.log.id, model.key, syncedAt, earlier])).slice(0, 16),
       hubSyncedAt: syncedAt,
       historySince: earlier?.since ?? this.log.bySequence(1)!.published_at,
-      recordedStates: this.history.recordedStates(this.sync.status().restated) + (earlier?.states ?? 0),
+      recordedStates: this.history.recordedStates(this.restated()) + (earlier?.states ?? 0),
       rulesVersion: ANALYSIS_RULES_VERSION,
     };
     const a = model.analytics;

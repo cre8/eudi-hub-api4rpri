@@ -54,8 +54,8 @@ export function normalizedPath(path: Array<string | number | null>): string {
 }
 
 /** Intended-use claims of a registration certificate (EN 319 475 names). */
-function rcPurpose(rc: Record<string, unknown>): MultiLangString[] {
-  return asArray(rc.purpose as Array<Record<string, string>>).map((p) => ({ lang: p.lang, content: p.content ?? p.value ?? '' }));
+export function purposeOf(purpose: unknown): MultiLangString[] {
+  return asArray(purpose as Array<Record<string, string>>).map((p) => ({ lang: p.lang, content: p.content ?? p.value ?? '' }));
 }
 
 function rcPrivacyPolicy(rc: Record<string, unknown>): Policy[] {
@@ -70,8 +70,9 @@ function rcPrivacyPolicy(rc: Record<string, unknown>): Policy[] {
   });
 }
 
-function rcCredentials(rc: Record<string, unknown>): Credential[] {
-  return asArray(rc.credentials as Array<Record<string, unknown>>).map((c) => {
+/** Requested credentials as in a registration certificate, or as in the hub's own list (vctValues, doctypeValue). */
+export function credentialsOf(credentials: unknown): Credential[] {
+  return asArray(credentials as Array<Record<string, unknown>>).map((c) => {
     const meta = (c.meta ?? {}) as Record<string, unknown>;
     const m: Credential['meta'] = {};
     const vct = meta.vct_values ?? meta.vctValues;
@@ -175,9 +176,9 @@ export function deriveRegister(events: LogEvent[], evaluatedAt: string, verify?:
         intendedUseIdentifier: id,
         wrpId,
         status: valid.length ? 'active' : 'historic',
-        purpose: rcPurpose(source),
+        purpose: purposeOf(source.purpose),
         privacyPolicy: rcPrivacyPolicy(source),
-        credentials: rcCredentials(source),
+        credentials: credentialsOf(source.credentials),
         createdAt: isoDate(first.issued.published_at),
         firstRegisteredAt: first.issued.published_at,
         lastConfirmedAt: last.issued.published_at,

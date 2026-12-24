@@ -151,7 +151,7 @@ export class RegisterHistory {
     return this.count;
   }
 
-  /** How many different register states the log has recorded. `restated`: times of batches that are none (see SyncState). */
+  /** How many different register states the log has recorded. `restated`: times of batches that are none (see SyncState.remaps). */
   recordedStates(restated: string[] = []): number {
     return this.states.size - restated.filter((at) => this.states.has(at)).length;
   }

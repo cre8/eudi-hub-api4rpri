@@ -1,4 +1,4 @@
-import { Controller, Get, Inject, Req, Res } from '@nestjs/common';
+import { Controller, Get, Inject, Optional, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -6,6 +6,8 @@ import YAML from 'yaml';
 import { addAnalysis, analysisUrls } from '../analysis/openapi';
 import { APP_CONFIG, AppConfig } from '../config';
 import { SignerService } from '../crypto/signer.service';
+import { describeNotifications } from '../notify/openapi';
+import { SubscriptionStore } from '../notify/subscription.store';
 import { EventLogService } from '../log/event-log.service';
 import { SyncService } from '../sync/sync.service';
 
@@ -266,6 +268,7 @@ function instanceDocument(cfg: AppConfig): Record<string, any> {
   }
   addExtensions(doc);
   addAnalysis(doc);
+  describeNotifications(doc, cfg);
   // PRO-B.2-04
   for (const ops of Object.values<any>(doc.paths)) for (const op of Object.values<any>(ops)) if (op && typeof op === 'object' && op.responses) op.security = [];
   return doc;
@@ -280,6 +283,7 @@ export class DiscoveryController {
     private readonly log: EventLogService,
     private readonly signer: SignerService,
     private readonly sync: SyncService,
+    @Optional() private readonly subscriptions?: SubscriptionStore,
   ) {}
 
   /** Discovery document (clause 5.1.3, Table 2). */
@@ -320,6 +324,9 @@ export class DiscoveryController {
       export_uri: `${b}/x/export`,
       event_stream_uri: `${b}/x/events/stream`,
       feed_uri: `${b}/x/feed.atom`,
+      attestation_requests_feed_uri: `${b}/x/attestation-requests.atom`,
+      attestation_types_uri: `${b}/x/attestation-types`,
+      ...(this.cfg.notifications ? { subscriptions_uri: `${b}/x/subscriptions` } : {}),
       source_ca_uri: `${b}/x/source-ca.pem`,
       ui_uri: `${b}/ui`,
       ...analysisUrls(b),
@@ -371,7 +378,12 @@ export class DiscoveryController {
   @Get('status')
   status(@Res() res: Response): void {
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ log_head_sequence: String(this.log.head), mirror: this.cfg.mirror, sync: this.sync.status() });
+    res.json({
+      log_head_sequence: String(this.log.head),
+      mirror: this.cfg.mirror,
+      sync: this.sync.status(),
+      ...(this.subscriptions ? { subscriptions: this.subscriptions.counts() } : {}),
+    });
   }
 
   /** People are sent to the page, programs to the discovery document. */

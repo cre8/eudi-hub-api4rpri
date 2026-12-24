@@ -1,5 +1,16 @@
 import * as path from 'node:path';
 
+/** Webhook and e-mail notifications (docs/proposals/notifications.md). */
+export interface NotificationsConfig {
+  /** Directory for the subscriptions. Holds personal data: not DATA_DIR, which is backed up. */
+  dataDir: string;
+  maxSubscriptions: number;
+  /** E-mail is offered only if this is set. */
+  mail?: { smtpUrl: string; from: string; privacyNoticeUrl: string };
+  /** Shown where people subscribe. */
+  privacyNoticeUrl?: string;
+}
+
 /** Runtime configuration, read once from the environment. */
 export interface AppConfig {
   /** Port the HTTP server listens on. */
@@ -12,7 +23,7 @@ export interface AppConfig {
   publicBaseUrl: string;
   /** Base URL of the EUDI Hub Transparency API (without /v1/...). */
   hubBaseUrl: string;
-  /** How often the hub is polled. The hub publishes several snapshots a day. */
+  /** How often the hub is polled. The hub publishes a new snapshot about every two hours. */
   syncIntervalMs: number;
   /** Directory for the event log, log identity and signing keys. */
   dataDir: string;
@@ -34,7 +45,7 @@ export interface AppConfig {
   mirrorOperator?: string;
   /** A WRP is recorded as cancelled after it was absent from this many hub snapshots in a row ... */
   cancelAfterSnapshots: number;
-  /** ... and for at least this many hours. */
+  /** ... and for at least this many hours: how often the hub publishes snapshots is up to the hub. */
   cancelAfterHours: number;
   /** A snapshot is refused when more than this share (percent, but at least one WRP) of the registered WRPs is newly absent from it. */
   maxMissingPercent: number;
@@ -51,12 +62,31 @@ export interface AppConfig {
   signingKeyPath?: string;
   signingChainPath?: string;
   trustAnchorPath?: string;
+  /** Undefined: subscriptions are off, and the service is read-only. */
+  notifications?: NotificationsConfig;
 }
 
 const HUB_URL = 'https://api.eudi-hub.gov.de/transparency';
 
 function trimSlash(u: string): string {
   return u.replace(/\/+$/, '');
+}
+
+function loadNotifications(env: NodeJS.ProcessEnv, dataDir: string, maxSubscriptions: number): NotificationsConfig | undefined {
+  if (env.NOTIFICATIONS_ENABLED !== 'true') return undefined;
+  const dir = path.resolve(env.NOTIFY_DATA_DIR || 'notify');
+  if (dir === dataDir || dir.startsWith(dataDir + path.sep)) {
+    throw new Error('NOTIFY_DATA_DIR must not be in DATA_DIR: DATA_DIR is backed up, and subscriptions hold personal data');
+  }
+  const privacyNoticeUrl = env.PRIVACY_NOTICE_URL || undefined;
+  if (privacyNoticeUrl && !/^https?:\/\//.test(privacyNoticeUrl)) throw new Error('PRIVACY_NOTICE_URL must be an http(s) URL');
+  let mail: NotificationsConfig['mail'];
+  if (env.SMTP_URL) {
+    if (!env.MAIL_FROM) throw new Error('MAIL_FROM is required with SMTP_URL');
+    if (!privacyNoticeUrl) throw new Error('PRIVACY_NOTICE_URL is required with SMTP_URL');
+    mail = { smtpUrl: env.SMTP_URL, from: env.MAIL_FROM, privacyNoticeUrl };
+  }
+  return { dataDir: dir, maxSubscriptions, mail, privacyNoticeUrl };
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -68,12 +98,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     return v;
   };
   const hubBaseUrl = trimSlash(env.HUB_BASE_URL ?? HUB_URL);
+  const dataDir = path.resolve(env.DATA_DIR ?? 'data');
   return {
     port,
     publicBaseUrl: trimSlash(env.PUBLIC_BASE_URL ?? `http://localhost:${port}`),
     hubBaseUrl,
     syncIntervalMs: Number(env.SYNC_INTERVAL_MS ?? 60 * 60 * 1000),
-    dataDir: path.resolve(env.DATA_DIR ?? 'data'),
+    dataDir,
     registrarId: env.REGISTRAR_ID ?? (mirror ? 'DE-EUDI-HUB-MIRROR' : 'DE-EUDI-HUB'),
     country: env.REGISTER_COUNTRY ?? 'DE',
     defaultServiceIdentifier: env.DEFAULT_SERVICE_IDENTIFIER ?? 'default',
@@ -96,6 +127,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     signingKeyPath: env.SIGNING_KEY_PATH || undefined,
     signingChainPath: env.SIGNING_CHAIN_PATH || undefined,
     trustAnchorPath: env.TRUST_ANCHOR_PATH || undefined,
+    notifications: loadNotifications(env, dataDir, int('MAX_SUBSCRIPTIONS', 1000, 1, 100_000)),
   };
 }
 
