@@ -1,4 +1,4 @@
-import type { FamilyInfo, FieldGroup, FieldInfo, Label, Vocabulary as Data } from './contract.ts';
+import type { FamilyInfo, FieldGroup, FieldInfo, Label, ServiceLinks, Vocabulary as Data } from './contract.ts';
 
 type Lang = 'en' | 'de';
 
@@ -18,6 +18,8 @@ function shortType(type: string): string {
 export class Vocabulary {
   /** Language for labels; set before each render. */
   lang: Lang = 'en';
+  /** Pages, feeds and files of the mirror itself. */
+  readonly links: ServiceLinks;
   readonly families: FamilyInfo[];
   readonly categories: { id: string; label: Label }[];
   readonly qualityRules: { id: string; label: Label }[];
@@ -29,6 +31,7 @@ export class Vocabulary {
   private readonly wholeByPart = new Map<string, string>();
 
   constructor(data: Data) {
+    this.links = data.links;
     this.families = data.families;
     this.categories = data.categories;
     this.qualityRules = data.qualityRules;

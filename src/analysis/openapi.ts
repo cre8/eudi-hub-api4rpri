@@ -29,7 +29,7 @@ const familyCount = {
   providedBy: described(int, 'Parties that declare to issue it.'),
 };
 const role = oneOf('verifier', 'issuer', 'both', 'none');
-const topic = oneOf('certificate', 'removed', 'use', 'attestation', 'party');
+const topic = oneOf('certificate', 'removed', 'use', 'attestation', 'party', 'request');
 const KINDS = [
   'rp-first-seen',
   'rp-added',
@@ -42,13 +42,17 @@ const KINDS = [
   'attestation-removed',
   'certificate-revoked',
   'certificate-revocation-scheduled',
+  'credential-requested',
+  'rp-changed',
 ];
+const DETAILS = ['name', 'legalNames', 'country', 'sector', 'entitlements', 'description', 'infoUris', 'supportUris', 'emails', 'phones', 'authority'];
 const medianOf = obj({ median: { type: 'number' }, uses: int });
 const month: Schema = { type: 'string', pattern: '^\\d{4}-\\d{2}$' };
 
 const SCHEMAS: Record<string, Schema> = {
   Meta: obj({
     apiVersion: described(int, 'Raised by a change that breaks a reader.'),
+    apiRevision: described(int, 'Raised by an addition.'),
     state: described(str, 'Changes whenever any answer can change. Two answers with the same value fit together.'),
     hubSyncedAt: described(str, "Time of the hub's register state. What is in effect, expiring or recent is counted from it."),
     historySince: described(str, 'When the history of changes begins.'),
@@ -80,8 +84,15 @@ const SCHEMAS: Record<string, Schema> = {
       party: ref('PartyRef'),
       purpose: ref('Text'),
       detail: str,
+      family: described(str, 'Credential family, for credential-requested; `detail` has the type.'),
+      changes: described(
+        list(obj({ detail: oneOf(...DETAILS), removed: list(str), added: list(str) }, 'removed', 'added')),
+        'What is different, for rp-changed. The values are not repeated for descriptions, email addresses and phone numbers.',
+      ),
     },
     'purpose',
+    'family',
+    'changes',
   ),
   FamilyCount: obj(familyCount),
   FieldCount: obj({ key: str, uses: int, parties: int, viaWhole: described(int, 'Parties that reach the field only by asking for the whole entry above it.') }),
@@ -103,6 +114,14 @@ const SCHEMAS: Record<string, Schema> = {
 };
 
 const VOCABULARY = obj({
+  links: described(
+    obj({
+      requestsFeed: described(str, 'Atom feed of new attestation requests.'),
+      subscribe: described(nullable, 'Form to be notified about them, with the parameters identifier, type (repeatable) and lang; null while notifications are off.'),
+      searchCsv: str,
+    }),
+    'Resources for people, as absolute URLs.',
+  ),
   families: described(list(obj({ id: str, label: ref('Label'), description: ref('Text'), types: list(str) }, 'description')), 'Credential families and the types each stands for.'),
   fields: list(
     obj(
@@ -212,6 +231,7 @@ const ECOSYSTEM = obj({
 
 const PARTY = obj({
   id: str,
+  wrpId: described(str, 'Identifier of the party in its certificates and in /wrp.'),
   name: str,
   legalNames: list(str),
   country: str,
@@ -273,9 +293,31 @@ const QUALITY = obj({
 
 const query = (name: string, description: string, required = false) => ({ name, in: 'query', ...(required ? { required } : {}), schema: str, description });
 const FAMILY = query('family', 'Credential family (see /x/vocabulary). An unknown or absent one falls back to `pid`.');
+const EXTENDED = {
+  name: 'extended',
+  in: 'query',
+  schema: { type: 'boolean', default: false },
+  description: 'true: also the kinds credential-requested (a party asks for a credential for the first time) and rp-changed (its details are different), which came with `meta.apiRevision` 2.',
+};
 const paging = (dflt: number, max: number) => [
   { name: 'offset', in: 'query', schema: { type: 'integer', minimum: 0, default: 0 }, description: 'Entries to skip.' },
   { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, default: dflt }, description: `Entries to return. A larger value than ${max} is taken as ${max}.` },
+];
+
+const SEARCH_FILTERS = [
+  query('q', 'Search text; every word must match. Cut after 200 characters.'),
+  query('role', 'verifier, issuer, both, none, verifier-only or issuer-only.'),
+  query('sector', 'public or private.'),
+  query('authority', 'Name of the supervisory authority.'),
+  query('family', 'Credential family it asks for or issues.'),
+  query('asks', 'Credential family it asks for.'),
+  query('issues', 'Credential family it declares to issue.'),
+  query('category', 'Purpose category; with `asks`, of the same intended use.'),
+  query('changed', 'Month (YYYY-MM) with an event of the party in /x/changes, of any kind, also those of `extended`.'),
+  query('finding', 'Data quality rule the party has a finding of.'),
+  query('field', 'Field key the party asks for.'),
+  query('with', 'A second field key, in the same intended use as `field`.'),
+  query('combo', 'Exact set of credentials of one intended use: family ids, sorted, joined by a space.'),
 ];
 
 interface Resource {
@@ -285,12 +327,14 @@ interface Resource {
   description?: string;
   parameters?: unknown[];
   data: Schema;
+  /** Not JSON: the media type and what it holds. */
+  file?: { type: string; description: string };
   notFound?: string;
 }
 
 const RESOURCES: Resource[] = [
   { path: '/x/vocabulary', operationId: 'xVocabulary', summary: 'Names and groupings the analysis uses', data: VOCABULARY },
-  { path: '/x/stats/overview', operationId: 'xStatsOverview', summary: 'Numbers of the register at a glance', data: OVERVIEW },
+  { path: '/x/stats/overview', operationId: 'xStatsOverview', summary: 'Numbers of the register at a glance', parameters: [EXTENDED], data: OVERVIEW },
   { path: '/x/stats/credentials', operationId: 'xStatsCredentials', summary: 'Every credential family: who asks for it and who issues it', data: CREDENTIALS },
   {
     path: '/x/stats/credential',
@@ -323,23 +367,17 @@ const RESOURCES: Resource[] = [
     operationId: 'xSearch',
     summary: 'Search the parties',
     description: 'Names, service descriptions, purposes in German and English, credential types and field names, with prefixes and small spelling mistakes. Best match first, or by name without a text. A filter value that nothing matches gives no results.',
-    parameters: [
-      query('q', 'Search text; every word must match. Cut after 200 characters.'),
-      query('role', 'verifier, issuer, both, none, verifier-only or issuer-only.'),
-      query('sector', 'public or private.'),
-      query('authority', 'Name of the supervisory authority.'),
-      query('family', 'Credential family it asks for or issues.'),
-      query('asks', 'Credential family it asks for.'),
-      query('issues', 'Credential family it declares to issue.'),
-      query('category', 'Purpose category; with `asks`, of the same intended use.'),
-      query('changed', 'Month (YYYY-MM) with an event of the party in /x/changes.'),
-      query('finding', 'Data quality rule the party has a finding of.'),
-      query('field', 'Field key the party asks for.'),
-      query('with', 'A second field key, in the same intended use as `field`.'),
-      query('combo', 'Exact set of credentials of one intended use: family ids, sorted, joined by a space.'),
-      ...paging(50, 100),
-    ],
+    parameters: [...SEARCH_FILTERS, ...paging(50, 100)],
     data: page(ref('SearchHit')),
+  },
+  {
+    path: '/x/search.csv',
+    operationId: 'xSearchCsv',
+    summary: 'Search the parties, as a table',
+    description: 'All matches of /x/search, one line per matching intended use; a party without any has one line. UTF-8 with a byte order mark. A text that a spreadsheet would run as a formula begins with an apostrophe, also after a comma or semicolon within the text.',
+    parameters: [...SEARCH_FILTERS, { name: 'lang', in: 'query', schema: { type: 'string', enum: ['en', 'de'], default: 'en' }, description: 'Language of the names; in German the separator is a semicolon.' }],
+    data: str,
+    file: { type: 'text/csv', description: 'The table' },
   },
   { path: '/x/search/options', operationId: 'xSearchOptions', summary: 'The values the search filters can take', data: SEARCH_OPTIONS },
   {
@@ -355,7 +393,14 @@ const RESOURCES: Resource[] = [
     operationId: 'xChanges',
     summary: 'History of the register',
     description: 'Dates the register gives (registrations, revocations, also announced ones) and changes found by comparing register states. What is removed from the register keeps its history.',
-    parameters: [query('topic', 'certificate, removed, use, attestation or party.'), query('kind', 'Kind of event.'), query('month', 'YYYY-MM.'), ...paging(300, 500)],
+    parameters: [
+      query('topic', 'certificate, removed, use, attestation, party, or request with `extended`.'),
+      query('kind', 'Kind of event.'),
+      query('month', 'YYYY-MM.'),
+      query('party', 'Identifier of a party in the source API, also of one that is no longer registered.'),
+      EXTENDED,
+      ...paging(300, 500),
+    ],
     data: CHANGES,
   },
   { path: '/x/quality', operationId: 'xQuality', summary: 'What had to be repaired, and entries that look incomplete', data: QUALITY },
@@ -374,7 +419,7 @@ export function addAnalysis(doc: Record<string, any>): void {
         description: [NOT_EN, r.description, OWN_READING].filter(Boolean).join(' '),
         parameters: r.parameters ?? [],
         responses: {
-          '200': { description: 'The analysis of the latest register state', content: { 'application/json': { schema: obj({ meta: ref('Meta'), data: r.data }) } } },
+          '200': { description: 'The analysis of the latest register state', content: r.file ? { [r.file.type]: { schema: { type: 'string', description: r.file.description } } } : { 'application/json': { schema: obj({ meta: ref('Meta'), data: r.data }) } } },
           '304': { description: 'Unchanged since the ETag given in If-None-Match' },
           '400': { description: 'A parameter is malformed, or a register state is asked for (`as_of_sequence`, `evaluated_at`)' },
           ...(r.notFound ? { '404': { description: r.notFound } } : {}),
@@ -397,6 +442,7 @@ export const analysisUrls = (base: string): Record<string, string> => ({
   stats_ecosystem_uri: `${base}/x/stats/ecosystem`,
   uses_uri: `${base}/x/uses`,
   search_uri: `${base}/x/search`,
+  search_csv_uri: `${base}/x/search.csv`,
   search_options_uri: `${base}/x/search/options`,
   party_uri: `${base}/x/parties/{id}`,
   changes_uri: `${base}/x/changes`,

@@ -234,6 +234,12 @@ test('requests that mean the same are one entry in the cache', async () => {
   assert.equal(store.size, 1);
 });
 
+test('the changes of one party, with all kinds of events', async () => {
+  await get('/api/changes?party=0190-ab&extended=true&limit=20');
+  await get('/api/stats/overview?extended=true');
+  assert.deepEqual(asked.map((a) => a.url.replace('https://mirror.example/x/', '')), ['changes?extended=true&limit=20&party=0190-ab', 'stats/overview?extended=true']);
+});
+
 test('parameters are cut to size, or refused', async () => {
   await get(`/api/search?q=${'ä'.repeat(300)}&limit=99999&family=type:urn:a%26b`);
   const { searchParams } = new URL(asked[0]!.url);

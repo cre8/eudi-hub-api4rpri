@@ -18,6 +18,7 @@ node test/notify.mjs                           # new attestation requests: detec
 node test/subscriptions.mjs                    # webhook and e-mail subscriptions
 node test/verify.mjs                           # verification helper against the service's Merkle tree
 node test/analysis.mjs                         # analysis resources against a fake hub (needs no running instance)
+node test/e2e-local.mjs                        # the checks of e2e.mjs against an instance of its own with synthetic data (run in CI)
 ```
 
 ## Deployment (rootless Podman + Quadlet, behind Traefik)
@@ -84,6 +85,7 @@ The event log is written so that a crash, a kill or a full disk never leaves it 
 | `PUBLIC_BASE_URL` | `http://localhost:$PORT` (env file: `https://registrar.eudi-wallet.dev`) | API base URL = register identifier (`registry_uri`, `iss`) |
 | `HUB_BASE_URL` | `https://api.eudi-hub.gov.de/transparency` | Source |
 | `SYNC_INTERVAL_MS` | `3600000` | Polling interval (the hub publishes a new snapshot about every two hours; ETag makes polls in between cheap) |
+| `HEALTH_MAX_SYNC_AGE_HOURS` | `6` | `/health` answers 503 when the last successful sync is older than this (and than three polling intervals) |
 | `DATA_DIR` | `./data` | Event log (`events.jsonl`), log identity, sync state, keys |
 | `REGISTRAR_ID`, `REGISTER_COUNTRY` | `DE-EUDI-HUB-MIRROR`, `DE` | Discovery document. As a mirror, do not use the hub's own identifier |
 | `MIRROR_OPERATOR` | – | Who runs the mirror, shown in `x_mirror.operator` |
@@ -144,6 +146,12 @@ The answers of the analysis (see Analysis) do not repeat it: the notice is in th
 
 Registration records are unchanged (their content is what the change detection compares). The host name is not covered: `registrar.eudi-wallet.dev` still reads like a registrar.
 
+## Monitoring
+
+The service keeps answering when it can no longer read the hub, for example because the format of the hub data changed or a sync was refused. So watch `/health` with an uptime service: it answers 503 when the last successful sync is too old, with the last error. A poll that finds nothing new is a successful sync; `hub_synced_at` says how old the hub's own data is.
+
+The container's own health check stays on `/status`. A restart does not help against old data.
+
 ## Extensions
 
 None of this is part of EN 319 486. Resources are under `/x`, members are named `x_…`, and all of it is described in the instance OpenAPI document (`/openapi.yaml`, tag "Extensions"). The discovery document lists the URLs in `x_extensions`.
@@ -161,6 +169,7 @@ None of this is part of EN 319 486. Resources are under `/x`, members are named 
 | **New attestation requests** | `GET /x/attestation-requests.atom`: an entry when a WRP requests a `vct` or doctype for the first time. Optional `?identifier=` (wrpId or another identifier, also one that is not registered yet), `credentialMeta=` (up to 20 times: any of them) and `credentialFormat=`. See below |
 | **Analysis** | Statistics, search, history and data quality of the register, see [Analysis](#analysis) |
 | **Page for people** | `/ui`: search, and one page per WRP with its registration, intended uses and certificates. A browser that opens `/` is sent there |
+| **Health** | `GET /health`: 200 while the register data is kept up to date, otherwise 503, see [Monitoring](#monitoring) |
 | **Verification helper** | `tools/api4rpri-verify.mjs`, see below |
 
 How the hub data gets there:
@@ -183,7 +192,7 @@ How the hub data gets there:
 
 With `NOTIFICATIONS_ENABLED=true`, people and systems can subscribe to new attestation requests, by webhook or by e-mail. The filter is the one of the feed. Design and decisions: [docs/proposals/notifications.md](docs/proposals/notifications.md).
 
-People use "Notify me" in `/ui`. For a webhook:
+People use "Notify me" in `/ui`, or on the pages of the [monitor](monitor/README.md), which open that form with the party or the credential filled in (`/ui#/subscribe?identifier=…&type=…&lang=de`). The form is in English and German, the mails are in English. For a webhook:
 
 ```bash
 curl https://registrar.eudi-wallet.dev/x/subscriptions -H 'Content-Type: application/json' \
@@ -232,18 +241,19 @@ The resources below say what the register contains in aggregate. The [EUDI Hub M
 | Resource | Content |
 |---|---|
 | `GET /x/vocabulary` | names of credentials, fields, purpose categories and data quality rules, and what was grouped |
-| `GET /x/stats/overview` | numbers at a glance, registrations per week, latest events |
+| `GET /x/stats/overview` | numbers at a glance, registrations per week, latest events (`extended`) |
 | `GET /x/stats/credentials`, `/x/stats/credential?id=` | who asks for a credential, who issues it, for what purposes |
 | `GET /x/stats/fields?family=`, `/x/stats/field?key=` | which fields are asked for, and how many at once |
 | `GET /x/stats/combinations?family=` | credentials and fields asked for in one intended use |
 | `GET /x/stats/ecosystem` | supply and demand, supervisory authorities, certificates |
 | `GET /x/uses` | intended uses by `family`, `category`, `field` |
 | `GET /x/search`, `/x/search/options` | full-text search with filters, and the values of the filters |
+| `GET /x/search.csv` | all matches of a search as a table, one line per intended use; `lang=en` or `de` |
 | `GET /x/parties/{id}` | one party, by the hub's id |
-| `GET /x/changes` | history, by `topic`, `kind`, `month` |
+| `GET /x/changes` | history, by `topic`, `kind`, `month`, `party` (the hub's id); `extended` |
 | `GET /x/quality`, `/x/quality/findings?rule=` | what had to be repaired, and entries that look incomplete |
 
-- **This is the service's interpretation, not register content.** Groupings, plain names, purpose categories and quality rules are its own. The answers are therefore JSON only, whatever the `Accept` header says, and never signed statements. For evidence use `/wrp` and the other resources of EN 319 486.
+- **This is the service's interpretation, not register content.** Groupings, plain names, purpose categories and quality rules are its own. The answers are therefore JSON only (and CSV for the table), whatever the `Accept` header says, and never signed statements. For evidence use `/wrp` and the other resources of EN 319 486.
 - **Latest state only.** `as_of_sequence` and `evaluated_at` are refused with 400. What is in effect, recent or about to expire is counted from `meta.hubSyncedAt`, the time of the hub's data, and not from the clock.
 - **No answer before the first sync.** While the event log is empty, these resources answer 503. An empty register would be a wrong answer, and readers would keep it in place of their last good one.
 - **Fits together or not:** answers with the same `meta.state` were computed from the same data. All answers have an ETag and may be kept for 60 seconds.
@@ -261,6 +271,15 @@ The resources below say what the register contains in aggregate. The [EUDI Hub M
 
 **History.** `/x/changes` has the dates the hub gives (registrations, revocations, also announced ones) and what comparing the registration records in the log shows: parties that appear, leave or return, removed intended uses and attestations, status changes. What is removed keeps its history; an announced revocation that is withdrawn leaves none. A party that moves to another `wrpId` under the same hub id, for example with its country, stays one party. `assets/earlier-changes.json` adds what the monitor saw between its first snapshot and the start of this log.
 
+Two kinds of events are only given with `extended=true`, because readers of the first revision of the contract have no names for them:
+
+- `credential-requested`: a party asks for a credential for the first time, whatever its type and format (`family`). The date is that of the intended use; for a credential that is added to a use already in the log it is the time this service saw it (`source` is then `snapshot`). This is close to the [feed of new attestation requests](#new-attestation-requests), which compares exact types and formats and has only what is new since the log began.
+- `rp-changed`: name, contact, authority or another detail of a party is different. `changes` has the old and the new values; descriptions, email addresses and phone numbers are only named. What differs because the mapping of hub data changed is left out.
+
+The number of `parties` of a month, and the filter `changed` of the search that it leads to, always count these two kinds as well.
+
+**The table** can hold any text a party registers. A text that a spreadsheet would run as a formula begins with an apostrophe, also after a comma or semicolon within the text.
+
 ### Keeping the grouping current
 
 New credential types show up as their own family until they are added to `FAMILIES` in `src/analysis/aliases.ts`. Field names that mean the same go into `CLAIM_ALIASES` there. `/x/vocabulary` publishes both mappings, so readers can check what was merged.
@@ -269,7 +288,7 @@ Plain field names (`LABELS`) and the parts of whole entries (`CLAIM_PARENTS`) ar
 
 Purpose categories (`src/analysis/categories.ts`) come from keywords in the German and English purpose texts. They sort; they do not judge. The data quality rules are in `src/analysis/quality.ts`.
 
-Raise `ANALYSIS_RULES_VERSION` in `src/analysis/analysis.service.ts` with every such change, and `API_VERSION` there with a change of `contract.ts` that breaks a reader. The monitor in `monitor/` takes its types from `contract.ts`, so CI checks both together.
+Raise `ANALYSIS_RULES_VERSION` in `src/analysis/analysis.service.ts` with every such change, `API_REVISION` there with an addition to `contract.ts`, and `API_VERSION` with a change that breaks a reader. A new kind of event breaks readers that do not ask for it. The monitor in `monitor/` takes its types from `contract.ts`, so CI checks both together.
 
 `node test/analysis.mjs` (also run in CI) checks the rules, the history over several hub snapshots, limits, paging and caching against a fake hub, and the answers against the OpenAPI document.
 

@@ -6,6 +6,7 @@ import { AnalysisService, Body, CHANGES_EVENTS, QUALITY_FINDINGS, gzipOf } from 
 import { rolesOf } from './analytics';
 import { changes, findings } from './changes';
 import type { Party, SearchFilters } from './contract';
+import { csv } from './csv';
 import { credential, field } from './stats';
 import { type Paging, pageOf, useRefView, useView } from './views';
 
@@ -21,6 +22,15 @@ function required(q: Query, name: string): string {
   if (v === undefined) throw new ApiError(400, `Parameter ${name} is required`);
   return v;
 }
+
+function searchFilters(q: Query): SearchFilters {
+  const filters: SearchFilters = { q: q.str('q')?.slice(0, MAX_QUERY) };
+  for (const name of FILTERS) filters[name] = filter(q, name);
+  return filters;
+}
+
+/** The reader knows the kinds of events that came with revision 2. */
+const extended = (q: Query): boolean => q.str('extended') === 'true';
 
 function paging(q: Query, limit: number, max: number): Paging {
   const offset = q.str('offset');
@@ -45,7 +55,7 @@ export class AnalysisController {
     return q;
   }
 
-  private send(req: Request, res: Response, body: Body): void {
+  private send(req: Request, res: Response, body: Body, type = 'application/json', headers: Record<string, string> = {}): void {
     const gzip = req.acceptsEncodings('gzip') ? gzipOf(body) : undefined;
     // Compressed and plain are two representations, and a strong ETag names one.
     const etag = `"${body.hash}${gzip ? '-gzip' : ''}"`;
@@ -57,10 +67,11 @@ export class AnalysisController {
       res.status(304).end();
       return;
     }
-    res.status(200).setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.status(200).setHeader('Content-Type', `${type}; charset=utf-8`);
+    for (const [name, value] of Object.entries(headers)) res.setHeader(name, value);
     if (gzip) res.setHeader('Content-Encoding', 'gzip');
-    res.setHeader('Content-Length', (gzip ?? body.json).length);
-    res.end(gzip ?? body.json);
+    res.setHeader('Content-Length', (gzip ?? body.bytes).length);
+    res.end(gzip ?? body.bytes);
   }
 
   @Get('vocabulary')
@@ -73,8 +84,7 @@ export class AnalysisController {
 
   @Get('stats/overview')
   overview(@Req() req: Request, @Res() res: Response): void {
-    this.query(req);
-    this.send(req, res, this.analysis.fixed('overview'));
+    this.send(req, res, this.analysis.fixed(extended(this.query(req)) ? 'overviewExtended' : 'overview'));
   }
 
   @Get('stats/credentials')
@@ -144,10 +154,25 @@ export class AnalysisController {
   @Get('search')
   search(@Req() req: Request, @Res() res: Response): void {
     const q = this.query(req);
-    const filters: SearchFilters = { q: q.str('q')?.slice(0, MAX_QUERY) };
-    for (const name of FILTERS) filters[name] = filter(q, name);
+    const filters = searchFilters(q);
     const page = paging(q, 50, 100);
     this.send(req, res, this.analysis.answer(undefined, (s) => s.search.search(filters, page))!);
+  }
+
+  /** The search as a table for a spreadsheet: every match, one line per intended use. */
+  @Get('search.csv')
+  searchCsv(@Req() req: Request, @Res() res: Response): void {
+    const q = this.query(req);
+    const lang = q.str('lang') || 'en';
+    if (lang !== 'en' && lang !== 'de') throw new ApiError(400, 'lang must be en or de');
+    const filters = searchFilters(q);
+    // The whole register is what most people download, and the largest table.
+    // A blank filter is one: only the text is trimmed, as in the search.
+    const whole = !filters.q?.trim() && !FILTERS.some((name) => filters[name]);
+    const key = whole ? `csv ${lang}` : undefined;
+    const body = this.analysis.body(key, (s) => csv(s.a, s.search.matches(filters), lang))!;
+    const date = this.analysis.current().syncedAt.slice(0, 10);
+    this.send(req, res, body, 'text/csv', { 'Content-Disposition': `attachment; filename="eudi-register-${date}.csv"` });
   }
 
   /** A party that is registered now, by the hub's id. */
@@ -175,10 +200,11 @@ export class AnalysisController {
   @Get('changes')
   changes(@Req() req: Request, @Res() res: Response): void {
     const q = this.query(req);
-    const filters = { topic: filter(q, 'topic'), kind: filter(q, 'kind'), month: filter(q, 'month') };
+    const filters = { topic: filter(q, 'topic'), kind: filter(q, 'kind'), month: filter(q, 'month'), party: filter(q, 'party') };
+    const more = extended(q);
     const page = paging(q, CHANGES_EVENTS, 500);
     const plain = !Object.values(filters).some(Boolean) && page.offset === 0 && page.limit === CHANGES_EVENTS;
-    this.send(req, res, plain ? this.analysis.fixed('changes') : this.analysis.answer(undefined, (s) => changes(s.events, filters, page, (id) => !!s.a.rp(id)))!);
+    this.send(req, res, plain ? this.analysis.fixed(more ? 'changesExtended' : 'changes') : this.analysis.answer(undefined, (s) => changes(s.events, { ...filters, extended: more }, page, (id) => !!s.a.rp(id)))!);
   }
 
   @Get('quality')

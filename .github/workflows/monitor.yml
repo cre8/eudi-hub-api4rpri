@@ -59,10 +59,12 @@ jobs:
         env:
           MIRROR_URL: https://registrar.eudi-wallet.dev
         run: |
-          want=$(node -p "require('fs').readFileSync('src/lib/api-common.ts', 'utf8').match(/API_VERSION = (\d+)/)[1]")
-          have=$(curl -sS --fail --max-time 20 --retry 3 "$MIRROR_URL/x/vocabulary" | jq -r '.meta.apiVersion' || true)
-          if [ "$have" != "$want" ]; then
-            echo "::error::$MIRROR_URL/x/vocabulary answers with apiVersion '${have:-none}', this site needs '$want'. Update the mirror on the server first, then run this workflow again."
+          number() { node -p "require('fs').readFileSync('src/lib/api-common.ts', 'utf8').match(/$1 = (\d+)/)[1]"; }
+          version=$(number API_VERSION)
+          revision=$(number API_REVISION)
+          meta=$(curl -sS --fail --max-time 20 --retry 3 "$MIRROR_URL/x/vocabulary" | jq -c '.meta | {apiVersion, apiRevision}' || true)
+          if ! jq -e --argjson v "$version" --argjson r "$revision" '.apiVersion == $v and (.apiRevision // 1) >= $r' <<< "${meta:-null}" > /dev/null; then
+            echo "::error::$MIRROR_URL/x/vocabulary answers with ${meta:-nothing}, this site needs apiVersion $version and at least apiRevision $revision. Update the mirror on the server first, then run this workflow again."
             exit 1
           fi
       - name: Deploy to Cloudflare

@@ -1,4 +1,4 @@
-import { API_VERSION, SEARCH_FILTERS } from './api-common.ts';
+import { API_REVISION, API_VERSION, SEARCH_FILTERS } from './api-common.ts';
 import type {
   Answer,
   Changes,
@@ -75,8 +75,10 @@ async function request(url: string, fresh: boolean): Promise<Received<unknown>> 
   } catch (err) {
     throw new ApiError(res.status, `${url} did not answer with JSON`, err);
   }
-  const version = answer?.meta?.apiVersion;
-  if (version !== API_VERSION) throw new ApiError(res.status, `${url} has version ${version} of the API, not ${API_VERSION}`);
+  const { apiVersion, apiRevision = 1 } = answer?.meta ?? {};
+  if (apiVersion !== API_VERSION || apiRevision < API_REVISION) {
+    throw new ApiError(res.status, `${url} has version ${apiVersion}.${apiRevision} of the API, not ${API_VERSION}.${API_REVISION}`);
+  }
   return { ...answer, staleFor: res.headers.get('x-stale') === '1' ? Number(res.headers.get('x-data-age')) || 0 : null };
 }
 
@@ -137,7 +139,7 @@ export class Api {
   }
 
   vocabulary = () => this.read<Vocabulary>('vocabulary');
-  overview = () => this.read<OverviewStats>('stats/overview');
+  overview = () => this.read<OverviewStats>('stats/overview', { extended: 'true' });
   credentials = () => this.read<CredentialsStats>('stats/credentials');
   /** 404 for an unknown family. */
   credential = (id: string) => this.readOne<CredentialStats>(id, 'stats/credential', { id });
@@ -160,8 +162,9 @@ export class Api {
   searchOptions = () => this.read<SearchOptions>('search/options');
   /** 404 when it is not in the register now. */
   party = (id: string) => this.readOne<Party>(id, `parties/${encodeURIComponent(id)}`);
-  changes = ({ topic, kind, month }: { topic?: string; kind?: string; month?: string }, { offset, limit }: Slice = {}) =>
-    this.read<Changes>('changes', { topic, kind, month, offset, limit });
+  /** `party` is the hub's id, also of a party that is no longer in the register. */
+  changes = ({ topic, kind, month, party }: { topic?: string; kind?: string; month?: string; party?: string }, { offset, limit }: Slice = {}) =>
+    this.read<Changes>('changes', { topic, kind, month, party, extended: 'true', offset, limit });
   quality = () => this.read<Quality>('quality');
   findings = (rule: string, { offset, limit }: Slice = {}) => this.read<Page<Finding>>('quality/findings', { rule, offset, limit });
 }

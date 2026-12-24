@@ -110,7 +110,7 @@ export function normalizeCertificate(c: RawCertificate): Certificate {
   };
 }
 
-export function normalizeRelyingParty(r: RawRelyingParty): RelyingParty {
+export function normalizeRelyingParty(r: RawRelyingParty): Omit<RelyingParty, 'wrpId'> {
   const uses = (r.intendedUses ?? []).map((u) => {
     const purpose = text(u.purpose);
     const credentials: RequestedCredential[] = (u.requestedCredentials ?? []).map((c) => {

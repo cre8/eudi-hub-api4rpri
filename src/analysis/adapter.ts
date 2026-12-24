@@ -72,12 +72,12 @@ export function certificatesOf(...registrations: WalletRelyingParty[]): Certific
 
 /** A party of the register state, normalised. */
 export function partyOfState(w: WalletRelyingParty): RelyingParty {
-  return { ...normalizeRelyingParty(rawParty(w, { wrpId: w.wrpId, status: w.status, firstSeen: w.firstRegisteredAt })), certificates: certificatesOf(w) };
+  return { wrpId: w.wrpId, ...normalizeRelyingParty(rawParty(w, { wrpId: w.wrpId, status: w.status, firstSeen: w.firstRegisteredAt })), certificates: certificatesOf(w) };
 }
 
 /** A party as one registration record states it. Records say nothing about certificates. */
 export function partyOfRecord(r: RegistrationRecordPayload, recordedAt: string): RelyingParty {
-  return normalizeRelyingParty(rawParty(r, { wrpId: r.sub, status: r.registration_status, firstSeen: recordedAt }));
+  return { wrpId: r.sub, ...normalizeRelyingParty(rawParty(r, { wrpId: r.sub, status: r.registration_status, firstSeen: recordedAt })) };
 }
 
 export interface Parties {

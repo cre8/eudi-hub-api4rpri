@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock, test } from 'node:test';
-import { API_VERSION } from './api-common.ts';
+import { API_REVISION, API_VERSION } from './api-common.ts';
 import { Api, ApiError, type Received, orNull } from './api.ts';
 
 const realFetch = globalThis.fetch;
@@ -8,7 +8,7 @@ let urls: string[];
 let modes: (string | undefined)[];
 let respond: () => Response | Promise<Response>;
 
-const answer = (data: unknown, headers: Record<string, string> = {}, meta: object = { apiVersion: API_VERSION, state: 's1' }) =>
+const answer = (data: unknown, headers: Record<string, string> = {}, meta: object = { apiVersion: API_VERSION, apiRevision: API_REVISION, state: 's1' }) =>
   new Response(JSON.stringify({ meta, data }), { headers });
 
 /** The module keeps answers by address; each test asks for addresses of its own. */
@@ -83,8 +83,13 @@ test('tells what went wrong', async () => {
   // The page of some other server, or a mirror that is newer than the site.
   respond = () => new Response('<html>');
   assert.equal(await status(), 200);
-  respond = () => answer(1, {}, { apiVersion: API_VERSION + 1 });
+  respond = () => answer(1, {}, { apiVersion: API_VERSION + 1, apiRevision: API_REVISION });
   assert.equal(await status(), 200);
+  // A mirror without the additions this site needs. More of them do no harm.
+  respond = () => answer(1, {}, { apiVersion: API_VERSION });
+  assert.equal(await status(), 200);
+  respond = () => answer(1, {}, { apiVersion: API_VERSION, apiRevision: API_REVISION + 1 });
+  await new Api().findings(fresh());
 });
 
 test('what is not in the register is null, other errors stay errors', async () => {

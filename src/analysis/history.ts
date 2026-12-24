@@ -1,6 +1,7 @@
 import type { LogEvent, RegistrationRecordPayload } from '../common/types';
 import { decodeJwsPayload } from '../common/util';
 import { partyOfRecord } from './adapter';
+import type { DetailChange } from './contract';
 import type { Certificate, IntendedUse, ProvidedAttestation, RegisterEvent, RelyingParty } from './types';
 
 type Dated = Pick<RelyingParty, 'id' | 'name' | 'uses' | 'provides' | 'certificates'>;
@@ -84,8 +85,31 @@ export function snapshotChanges(before: RelyingParty[], after: RelyingParty[], d
   return events;
 }
 
+/** What of the party itself is different. The order of a list says nothing, and contact data is named but not repeated. */
+export function detailChanges(before: RelyingParty, after: RelyingParty): DetailChange[] {
+  const out: DetailChange[] = [];
+  const compare = (detail: DetailChange['detail'], of: (rp: RelyingParty) => string[], show = true) => {
+    const [was, is] = [new Set(of(before)), new Set(of(after))];
+    const removed = [...was].filter((x) => !is.has(x));
+    const added = [...is].filter((x) => !was.has(x));
+    if (removed.length || added.length) out.push({ detail, ...(show ? { removed, added } : {}) });
+  };
+  compare('name', (rp) => [rp.name]);
+  compare('legalNames', (rp) => rp.legalNames);
+  compare('country', (rp) => [rp.country].filter(Boolean));
+  compare('sector', (rp) => [rp.isPublic ? 'public' : 'private']);
+  compare('entitlements', (rp) => rp.entitlements);
+  compare('authority', (rp) => (rp.authority ? [rp.authority.name] : []));
+  compare('infoUris', (rp) => rp.infoUris);
+  compare('supportUris', (rp) => rp.supportUris);
+  compare('description', (rp) => [JSON.stringify([rp.description.en, rp.description.de])], false);
+  compare('emails', (rp) => rp.emails, false);
+  compare('phones', (rp) => rp.phones, false);
+  return out;
+}
+
 /** A change found while reading the log. The party is named only when the events are asked for: by its latest name. */
-type Change = Pick<RegisterEvent, 'at' | 'kind' | 'detail'> & { wrpId: string };
+type Change = Pick<RegisterEvent, 'at' | 'kind' | 'detail' | 'changes'> & { wrpId: string };
 
 /** A cancelled registration is one the register no longer has. */
 const gone = (rp: RelyingParty): boolean => rp.status === 'cancelled';
@@ -109,6 +133,11 @@ interface Seen {
   /** Every intended use and attestation ever recorded, with its latest data. */
   uses: Map<string, IntendedUse>;
   provides: Map<string, ProvidedAttestation>;
+  /**
+   * By credential family, the uses that asked for it, with the type. `at` only for a credential that was
+   * added to a known use, and says when that was seen; otherwise the use's own date counts.
+   */
+  asked: Map<string, Map<string, { type: string; at?: string }>>;
 }
 
 /** For attestations of records without their ids: format, type and date stand in for the id, counted if the same comes twice. */
@@ -156,14 +185,15 @@ export class RegisterHistory {
     return this.states.size - restated.filter((at) => this.states.has(at)).length;
   }
 
-  read(events: LogEvent[]): void {
+  /** `remapped`: the event was appended because the mapping of hub data changed (SyncService.isRemap). */
+  read(events: LogEvent[], remapped: (sequence: number) => boolean = () => false): void {
     for (const e of events) {
       this.count++;
       this.firstBatch ??= e.published_at;
       if (e.event_type === 'registration_recorded' && e.registration_record) {
         const r = decodeJwsPayload<RegistrationRecordPayload>(e.registration_record.encoded);
         const restates = !!r.x_source && this.parties.get(e.wrp_id)?.detailed === false;
-        this.record(e.wrp_id, e.published_at, r);
+        this.record(e.wrp_id, e.published_at, r, remapped(Number(e.sequence_number)));
         // An early version recorded every party again to add x_source: the register had not changed.
         if (restates) continue;
       }
@@ -171,7 +201,7 @@ export class RegisterHistory {
     }
   }
 
-  private record(wrpId: string, at: string, r: RegistrationRecordPayload): void {
+  private record(wrpId: string, at: string, r: RegistrationRecordPayload, remapped: boolean): void {
     const hubId = r.x_source?.id;
     let seen = this.parties.get(wrpId);
     if (!seen && hubId) {
@@ -197,12 +227,25 @@ export class RegisterHistory {
       const view = (rp: RelyingParty) => (gone(rp) ? [] : [{ ...rp, id: wrpId, ...(detailed && seen?.detailed ? {} : { uses: [], provides: [] }) }]);
       const found = snapshotChanges(before ? view(before) : [], view(after), at);
       for (const { kind, detail } of found) this.changes.push({ wrpId, at, kind, detail });
+      // A new mapping can read the same hub data differently: that is no change of the party.
+      if (before && !gone(before) && !gone(after) && !remapped && detailed === seen?.detailed) {
+        const changes = detailChanges(before, after);
+        if (changes.length) this.changes.push({ wrpId, at, kind: 'rp-changed', detail: changes.map((c) => c.detail).join(', '), changes });
+      }
     }
 
-    const next: Seen = seen ?? { registrations, firstSeen: at, latest: after, detailed, uses: new Map(), provides: new Map() };
+    const next: Seen = seen ?? { registrations, firstSeen: at, latest: after, detailed, uses: new Map(), provides: new Map(), asked: new Map() };
     next.latest = after;
     next.detailed = detailed;
-    for (const u of after.uses) next.uses.set(u.id, u);
+    for (const u of after.uses) {
+      const known = next.uses.get(u.id);
+      for (const c of u.credentials) {
+        let asked = next.asked.get(c.family);
+        if (!asked) next.asked.set(c.family, (asked = new Map()));
+        if (!asked.has(u.id)) asked.set(u.id, { type: c.type, ...(known && !remapped ? { at } : {}) });
+      }
+      next.uses.set(u.id, u);
+    }
     for (const a of after.provides) next.provides.set(a.id, a);
     this.parties.set(wrpId, next);
     if (hubId) this.byHubId.set(hubId, next);
@@ -235,7 +278,15 @@ export class RegisterHistory {
       })
       .sort((a, b) => (order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : 0));
 
-    return [...registerEvents(dated, syncedAt), ...earlier.map((e) => ({ ...e, rpName: nameById.get(e.rpId) ?? e.rpName })), ...changes].sort((a, b) =>
+    const requests = parties.flatMap((p) =>
+      [...p.asked].map(([family, uses]): RegisterEvent => {
+        const all = [...uses].map(([id, { type, at }]) => ({ at: at ?? p.uses.get(id)!.createdAt, source: at ? ('snapshot' as const) : ('register' as const), detail: type }));
+        const first = all.reduce((x, y) => (y.at < x.at ? y : x));
+        return { ...first, kind: 'credential-requested', rpId: p.latest.id, rpName: p.latest.name, family };
+      }),
+    );
+
+    return [...requests, ...registerEvents(dated, syncedAt), ...earlier.map((e) => ({ ...e, rpName: nameById.get(e.rpId) ?? e.rpName })), ...changes].sort((a, b) =>
       a.at < b.at ? 1 : a.at > b.at ? -1 : 0,
     );
   }

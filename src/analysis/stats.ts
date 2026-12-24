@@ -12,6 +12,7 @@ import type {
   MedianOf,
   OverviewStats,
   Role,
+  ServiceLinks,
   Vocabulary,
 } from './contract';
 import { CLAIM_PARENTS, FIELD_NAMES, childrenOf, fieldGroup, fieldLabel, hasFieldLabel, isAgeCheck } from './fields';
@@ -59,7 +60,7 @@ const askedFamilies = (a: Analytics) =>
     .filter((f) => f.uses > 0)
     .map((f) => f.family.id);
 
-export function vocabulary(a: Analytics): Vocabulary {
+export function vocabulary(a: Analytics, links: ServiceLinks): Vocabulary {
   const keys = new Set<string>();
   for (const [family, wholes] of Object.entries(CLAIM_PARENTS)) {
     for (const whole of Object.keys(wholes)) {
@@ -76,6 +77,7 @@ export function vocabulary(a: Analytics): Vocabulary {
     for (const [from, to] of Object.entries(map)) claimAliases[`${family}|${from}`] = to;
   }
   return {
+    links,
     families: [...a.families.values()].map(({ family: f }) => ({
       id: f.id,
       label: { en: a.familyLabel(f.id, 'en'), de: a.familyLabel(f.id, 'de') },

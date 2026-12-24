@@ -224,7 +224,7 @@ ok(disc.x_extensions?.export_uri && disc.x_extensions.event_stream_uri && disc.x
   const by = (r) => certs.filter((c) => c.x_verification?.result === r).length;
   console.log(`certificate check: ${by('verified')} verified, ${by('issuer_unknown')} issuer unknown, ${by('failed')} failed`);
   ok(certs.every((c) => c.x_verification && typeof c.x_verification.subjectMatchesWrp === 'boolean'), 'every certificate has x_verification');
-  ok(by('verified') > 0, 'certificates verify against the CAs of the source');
+  ok(process.env.EXPECT_ALL_VERIFIED ? by('verified') === certs.length : by('verified') > 0, 'certificates verify against the CAs of the source');
   const ca = await get('/x/source-ca.pem');
   ok(ca.status === 200 && (await ca.text()).includes('BEGIN CERTIFICATE'), '/x/source-ca.pem');
 
@@ -275,6 +275,11 @@ ok(disc.x_extensions?.export_uri && disc.x_extensions.event_stream_uri && disc.x
   ok(ids.join() === `${head - 1},${head}`, `event stream replays the events after a sequence number (${ids.join()})`);
   const sent = JSON.parse(/^data: (.*)$/m.exec(buf)[1]);
   ok(sent.event_id === evPage.data[head - 2].event_id, 'stream sends the events as published');
+
+  // for an uptime monitor
+  const health = await get('/health');
+  const h = await health.json();
+  ok(health.status === (h.status === 'ok' ? 200 : 503) && health.headers.get('cache-control') === 'no-store' && 'last_success_at' in h && !!disc.x_extensions.health_uri, `/health (${health.status})`);
 
   // feed and page
   const feed = await get('/x/feed.atom', null);

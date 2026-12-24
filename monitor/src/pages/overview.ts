@@ -147,7 +147,7 @@ function overview(v: Vocabulary, data: OverviewStats, syncedAt: string): Html {
     )}
     <section class="card">
       <h2>${L('Latest activity', 'Letzte Aktivitäten')}</h2>
-      ${eventList(data.latestEvents)}
+      ${eventList(v, data.latestEvents)}
       <p class="more-link"><a href="${route('changes')}">${L(`All ${fmt(data.totalEvents)} changes`, `Alle ${fmt(data.totalEvents)} Änderungen`)} →</a></p>
     </section>`;
 }

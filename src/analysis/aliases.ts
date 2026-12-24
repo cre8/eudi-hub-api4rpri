@@ -66,6 +66,14 @@ export const FAMILIES: Family[] = [
     types: ['urn:de:dresden:eaa:dresdenpass:1'],
   },
   {
+    id: 'health-card',
+    label: 'Health insurance card',
+    labelDe: 'Gesundheitskarte',
+    description: 'Proof of health insurance: the insured person, the insurance and the cost bearer',
+    descriptionDe: 'Nachweis der Krankenversicherung: versicherte Person, Versicherung und Kostenträger',
+    types: ['urn:eu:europa:ec:eudi:health_card:1'],
+  },
+  {
     id: 'loyalty-card',
     label: 'Loyalty card',
     labelDe: 'Kundenkarte',

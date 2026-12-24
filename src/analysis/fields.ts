@@ -114,6 +114,22 @@ const LABELS: Record<string, [string, string]> = {
   member_id: ['Membership number', 'Mitgliedsnummer'],
   membership_tier: ['Membership level', 'Mitgliedsstufe'],
   library_identifier: ['Library ID', 'Bibliothekskennung'],
+  'holder/insured_id': ['Health insurance number', 'Krankenversichertennummer'],
+  'holder/family_name': ['Family name', 'Familienname'],
+  'holder/given_name': ['Given name', 'Vorname'],
+  'holder/academic_title': ['Academic title', 'Akademischer Titel'],
+  'holder/birth_date': ['Date of birth', 'Geburtsdatum'],
+  'holder/gender': ['Gender', 'Geschlecht'],
+  'holder/address/street': ['Street', 'Straße'],
+  'holder/address/house_number': ['House number', 'Hausnummer'],
+  'holder/address/postal_code': ['Postal code', 'Postleitzahl'],
+  'holder/address/locality': ['Town of residence', 'Wohnort'],
+  'insurance/insurance_start': ['Start of insurance', 'Beginn des Versicherungsschutzes'],
+  'insurance/insured_type': ['Type of insured person', 'Versichertenart'],
+  'insurance/cost_reimbursement': ['Cost reimbursement', 'Kostenerstattung'],
+  'cost_bearer/number': ['Number of the cost bearer', 'Kostenträgerkennung'],
+  'cost_bearer/country': ['Country of the cost bearer', 'Land des Kostenträgers'],
+  'cost_bearer/name': ['Name of the cost bearer', 'Name des Kostenträgers'],
 };
 
 /** A plain name for the field; a field without one keeps its registered path. */
@@ -135,9 +151,9 @@ export const hasFieldLabel = (key: string) => fieldLabel(key, 'en') !== pathOfKe
 export function fieldGroup(key: string): FieldGroup {
   const path = pathOfKey(key);
   if (isAgeCheck(key)) return 'age';
-  if (/^(address|resident)/.test(path)) return 'address';
+  if (/^(holder\/)?(address|resident)/.test(path)) return 'address';
   if (/birth/.test(path)) return 'birth';
-  if (/name|title|also_known_as/.test(path) && !/company/.test(path)) return 'name';
+  if (/name|title|also_known_as/.test(path) && !/company|cost_bearer/.test(path)) return 'name';
   if (/issu|expiry|document|cnf|administrative/.test(path)) return 'document';
   return 'other';
 }

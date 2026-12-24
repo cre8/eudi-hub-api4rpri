@@ -4,7 +4,7 @@ import type { Vocabulary } from '../lib/vocabulary.ts';
 import { dataTable, figure, hbar, statTiles } from '../ui/charts.ts';
 import { type Html, L, fmt, html, pct, pick, plural, route } from '../ui/dom.ts';
 import { type MoreList, moreButton } from '../ui/more.ts';
-import { claimChips, claimHref, claimName, familyHref, formatLabel, notFound, pageHeader, partyLinks, rpLink } from '../ui/parts.ts';
+import { claimChips, claimHref, claimName, familyHref, formatLabel, notFound, notifyLinks, pageHeader, partyLinks, rpLink } from '../ui/parts.ts';
 import type { PageModule } from './page.ts';
 
 const formats = (ids: string[]) => ids.map(formatLabel).join(', ');
@@ -103,7 +103,7 @@ function credential(v: Vocabulary, { data, meta }: Received<CredentialStats>): H
   const together = data.together.map((x) => ({ ...x, label: v.familyLabel(x.id) }));
 
   return html`
-    ${pageHeader(label, v.familyDescription(id))}
+    ${pageHeader(label, v.familyDescription(id), notifyLinks(v, L('Notify me when another party asks for it', 'Benachrichtigen, wenn ein weiterer Beteiligter ihn anfragt'), { types: data.types.map((t) => t.type) }))}
     ${statTiles([
       { label: L('Requested by', 'Angefragt von'), value: requestedBy, note: L('relying parties', 'vertrauenden Beteiligten'), href: route('search', { asks: id }) },
       { label: L('Intended uses', 'Beabsichtigte Verwendungen'), value: uses },
