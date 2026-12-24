@@ -36,7 +36,7 @@ export interface AppConfig {
   cancelAfterSnapshots: number;
   /** ... and for at least this many hours. */
   cancelAfterHours: number;
-  /** A snapshot is refused when more than this share (percent, but at least one WRP) of the registered WRPs is absent from it. */
+  /** A snapshot is refused when more than this share (percent, but at least one WRP) of the registered WRPs is newly absent from it. */
   maxMissingPercent: number;
   /** Where the source register publishes its CA certificates (PEM or DER). */
   sourceCaUrls: string[];

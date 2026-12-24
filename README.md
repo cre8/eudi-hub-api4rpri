@@ -84,7 +84,7 @@ The event log is written so that a crash, a kill or a full disk never leaves it 
 | `OPERATED_FOR_REGISTRAR` | `false` | `true` only when the service is run by the registrar or on its behalf: removes the mirror notice (see Mirror notice) and makes `DE-EUDI-HUB` the default `REGISTRAR_ID` |
 | `CANCEL_AFTER_SNAPSHOTS` | `3` | A WRP is recorded as cancelled after it was absent from this many hub snapshots in a row, and for at least `CANCEL_AFTER_HOURS` |
 | `CANCEL_AFTER_HOURS` | `48` | The least time in hours (0 to 8760) between the first snapshot without the WRP and the cancellation. `0`: only the number of snapshots counts |
-| `MAX_MISSING_PERCENT` | `10` | A hub snapshot is refused when more than this share of the registered WRPs (but at least one) is absent from it |
+| `MAX_MISSING_PERCENT` | `10` | A hub snapshot is refused when more than this share of the registered WRPs (but at least one) is newly absent from it |
 | `DEFAULT_SERVICE_IDENTIFIER` | `default` | `serviceIdentifier` of the one service built per WRP |
 | `SOURCE_CA_URLS` | the hub's `root.pem`, `access-certificates.pem` and `registration-certificates.pem` under `https://eudi-hub.gov.de/trust/` | Comma-separated URLs of the CA certificates of the source (PEM or DER), read at every sync and kept in `DATA_DIR/source-ca.pem`. Empty: none are read |
 | `SOURCE_CA_PATH` | – | PEM bundle with further CA certificates of the source |
@@ -113,7 +113,7 @@ Records come before issuances, and issuances before revocations (PRO-5.6.2-02/03
 An event can never be removed from the log, so a bad answer of the hub must not become one. A snapshot is applied as a whole or not at all:
 
 - **Incomplete answers are refused.** The list must have as many WRPs as its own `pagination.total`, and every page must be of the same snapshot.
-- **Mass disappearance is refused.** When more than `MAX_MISSING_PERCENT` of the WRPs with a registration that is not cancelled are absent (an empty list, for example), the sync fails and no event is written. `/status` shows the reason in `sync.lastError`, and the next poll tries again. If that many WRPs really left the register, raise `MAX_MISSING_PERCENT` until the snapshot is applied.
+- **Mass disappearance is refused.** When more than `MAX_MISSING_PERCENT` of the WRPs with a registration that is not cancelled are newly absent (an empty list, for example), the sync fails and no event is written. `/status` shows the reason in `sync.lastError`, and the next poll tries again. If that many WRPs really left the register, raise `MAX_MISSING_PERCENT` until the snapshot is applied. WRPs that an accepted snapshot already missed do not count again: while they wait for their cancellation, a few departures at a time would add up to a refusal that never ends.
 - **Cancellation waits.** A WRP that the hub no longer lists is recorded as cancelled only after `CANCEL_AFTER_SNAPSHOTS` different hub snapshots in a row, and not before `CANCEL_AFTER_HOURS` have passed since it was first absent. The hub publishes several snapshots a day, so three of them can be a few hours. Until then `/status` lists it under `sync.missing` with that time and the number of snapshots; both survive a restart. If it comes back, nothing is recorded.
 - **An announced revocation is not a revocation.** The hub can give a certificate a `revokedAt` in the future while its status is still `valid`. `certificate_revoked` is appended only when the status is `revoked`; until then the date is in `x_source` (see Extensions).
 - **Unknown statuses are not cancellations.** `active`, `suspend…` and `cancelled`/`canceled`/`revoked`/`withdrawn`/`terminated`/`deregistered` are mapped. With any other hub status a registered WRP keeps its recorded status, and a new WRP is not recorded until its status is known. Both are logged as warnings.
@@ -195,6 +195,7 @@ The resources below say what the register contains in aggregate. The [EUDI Hub M
 
 - **This is the service's interpretation, not register content.** Groupings, plain names, purpose categories and quality rules are its own. The answers are therefore JSON only, whatever the `Accept` header says, and never signed statements. For evidence use `/wrp` and the other resources of EN 319 486.
 - **Latest state only.** `as_of_sequence` and `evaluated_at` are refused with 400. What is in effect, recent or about to expire is counted from `meta.hubSyncedAt`, the time of the hub's data, and not from the clock.
+- **No answer before the first sync.** While the event log is empty, these resources answer 503. An empty register would be a wrong answer, and readers would keep it in place of their last good one.
 - **Fits together or not:** answers with the same `meta.state` were computed from the same data. All answers have an ETag and may be kept for 60 seconds.
 - **No answer grows without limit with the number of parties.** Lists have a `total` and are cut. `offset` and `limit` reach the rest; a larger `limit` than the maximum is taken as the maximum.
 
@@ -208,7 +209,7 @@ The resources below say what the register contains in aggregate. The [EUDI Hub M
 | graph of issuers and askers | the 200 parties with the most connections |
 | certificates that expire within 90 days | 100 |
 
-**History.** `/x/changes` has the dates the hub gives (registrations, revocations, also announced ones) and what comparing the registration records in the log shows: parties that appear, leave or return, removed intended uses and attestations, status changes. What is removed keeps its history; an announced revocation that is withdrawn leaves none. `assets/earlier-changes.json` adds what the monitor saw between its first snapshot and the start of this log.
+**History.** `/x/changes` has the dates the hub gives (registrations, revocations, also announced ones) and what comparing the registration records in the log shows: parties that appear, leave or return, removed intended uses and attestations, status changes. What is removed keeps its history; an announced revocation that is withdrawn leaves none. A party that moves to another `wrpId` under the same hub id, for example with its country, stays one party. `assets/earlier-changes.json` adds what the monitor saw between its first snapshot and the start of this log.
 
 ### Keeping the grouping current
 

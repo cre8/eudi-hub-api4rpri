@@ -31,6 +31,7 @@ const { categorize } = require('../dist/analysis/categories.js');
 const { childrenOf, expandClaims, fieldCount, fieldGroup, fieldLabel } = require('../dist/analysis/fields.js');
 const { RegisterHistory, registerEvents, revokedBy } = require('../dist/analysis/history.js');
 const { parseClaim } = require('../dist/analysis/normalize.js');
+const { SearchIndex } = require('../dist/analysis/search.js');
 const { ecosystem, overview } = require('../dist/analysis/stats.js');
 
 let passed = 0;
@@ -194,7 +195,8 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'api4rpri-analysis-'));
     trust.init();
     const sync = new SyncService(c, new HubClient(c), log, signer, trust);
     sync.init();
-    return { log, sync, analysis: new AnalysisService(c, log, new RegisterService(log, trust), sync) };
+    const reg = new RegisterService(log, trust);
+    return { log, sync, reg, analysis: new AnalysisService(c, log, reg, sync) };
   };
   let service = start(cfg);
   mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-03-01T12:00:00.000Z') });
@@ -271,12 +273,36 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'api4rpri-analysis-'));
     expiring: 0,
   });
 
+  // An entry of the hub that is corrected keeps its id: no removal, no second registration.
+  const A4 = { ...A3, certificates: [cert(1, 'c1', { ...announced, status: 'revoked' }), certs[1], certs[2]], providedAttestations: [A.providedAttestations[0], attestation('y', { meta: { vctValues: ['urn:example:corrected'] } })] };
+  s = await day('2026-03-12', wrp(1, A4), wrp(2), wrp(3), wrp(4));
+  same('a corrected attestation is the same attestation', [snapshotEvents(s, '2026-03-12'), s.events.filter((e) => e.kind === 'attestation-registered').map((e) => e.detail).sort()], [[], ['urn:example:corrected', 'urn:example:x', 'urn:example:y']]);
+
+  // A party that moves to another country has another wrpId and the same hub id.
+  const moved = wrp(1, { ...A4, country: 'AT' });
+  const told = () => [count(s, 'rp-first-seen', 'id-1'), count(s, 'use-registered', 'id-1'), count(s, 'attestation-registered', 'id-1'), s.a.rps.filter((r) => r.id === 'id-1').length, s.a.rp('id-1').certificates.length];
+  const toldBefore = told();
+  s = await day('2026-03-13', moved, wrp(2), wrp(3), wrp(4));
+  check('the registration under the old wrpId is cancelled', service.log.upTo(service.log.head).filter((e) => e.published_at === read('2026-03-13')).map((e) => e.wrp_id).join() === 'DP:AT-du-1,DP:DE-du-1');
+  same('a party that moves to another wrpId stays one party, with its certificates', [snapshotEvents(s, '2026-03-13'), told(), s.a.rp('id-1').country], [[], toldBefore, 'AT']);
+  s = await day('2026-03-14', { ...moved, status: 'active' }, wrp(2), wrp(3), wrp(4));
+  same('... and its changes go on', snapshotEvents(s, '2026-03-14'), [['rp-status', 'id-1', 'suspended → active']]);
+  s = await day('2026-03-15', wrp(2), wrp(3), wrp(4));
+  same('... until it leaves', snapshotEvents(s, '2026-03-15'), [['rp-removed', 'id-1', '']]);
+  s = await day('2026-03-16', wrp(1, A4), wrp(2), wrp(3), wrp(4));
+  same('... or comes back under the first wrpId', [snapshotEvents(s, '2026-03-16'), told()], [[['rp-added', 'id-1', '']], toldBefore]);
+  check('the analysis leaves no states in the cache of the register service', service.reg.cache.size === 0);
+
   // Events are the same when the whole log is read at once.
   const { events: eventsNow, meta: metaNow } = s;
   service = start(cfg);
   s = service.analysis.current();
   same('a restart gives the same events', s.events, eventsNow);
-  same('... and the same state id', [s.meta, s.meta.recordedStates], [metaNow, 7]);
+  same('... and the same state id', [s.meta, s.meta.recordedStates], [metaNow, 12]);
+  mock.timers.setTime(Date.parse('2027-06-01T00:00:00.000Z'));
+  service = start(cfg);
+  same('validity counts from the hub, not from the clock', ecosystem(service.analysis.current().a, metaNow.hubSyncedAt).certificates.kinds.map((k) => [k.total, k.valid])[0], [3, 2]);
+  same('... in every answer', service.analysis.current().meta, metaNow);
 
   // Changes from before the log.
   const file = path.join(tmp(), 'earlier.json');
@@ -285,7 +311,7 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'api4rpri-analysis-'));
   service = start({ ...cfg, earlierChangesPath: file });
   s = service.analysis.current();
   same('earlier changes are merged under the latest name', s.events.filter((e) => e.at === at), [{ at, kind: 'rp-added', source: 'snapshot', rpId: 'id-3', rpName: 'Party 3', detail: '' }]);
-  check('... and the history begins with them', s.meta.historySince === '2026-02-19T00:00:00.000Z' && s.meta.recordedStates === 8 && s.events.length === eventsNow.length + 1);
+  check('... and the history begins with them', s.meta.historySince === '2026-02-19T00:00:00.000Z' && s.meta.recordedStates === 13 && s.events.length === eventsNow.length + 1);
   mock.timers.reset();
 
   const earlierOf = (env) => loadConfig(env).earlierChangesPath;
@@ -301,11 +327,44 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'api4rpri-analysis-'));
   history.read([event(1, record({})), event(2, record(source('u1'))), event(3, record({ ...source('u1'), policy: [] }))]);
   same('records that differ by the mapping only give no event', history.events(() => [], '2026-03-05T00:00:00.000Z').map((e) => [e.kind, e.rpId]), [['rp-first-seen', 'hub-id'], ['use-registered', 'hub-id']]);
   history.read([event(4, record({ ...source(), registration_status: 'suspended' }))]);
+  check('... and is no further register state', history.recordedStates() === 3 && history.recordedStates(['2026-03-03T00:00:00.000Z', '2026-01-01T00:00:00.000Z']) === 2);
   same('reading on finds the next changes', history.events(() => [], '2026-03-05T00:00:00.000Z').slice(0, 2).map((e) => [e.kind, e.detail]), [['rp-status', 'active → suspended'], ['use-removed', 'u1']]);
+}
+{
+  // Records without ids of the attestations, then the same with them.
+  const jws = (payload) => `e30.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.e30`;
+  const event = (n, ...ids) => ({
+    event_type: 'registration_recorded',
+    published_at: `2026-03-0${n}T00:00:00.000Z`,
+    wrp_id: 'DP:DE-1',
+    registration_record: { encoded: jws({ sub: 'DP:DE-1', registration_status: 'active', tradeName: 'Early', country: 'DE', isPSB: false, entitlements: [], x_source: { id: 'hub-id', intendedUses: [], providedAttestations: ids.map((id) => ({ id, format: 'dc+sd-jwt', meta: { vctValues: ['same'] }, createdAt: '2026-02-01T10:00:00.000Z' })) } }) },
+  });
+  const history = new RegisterHistory();
+  history.read([event(1, undefined, undefined, undefined), event(2, undefined, undefined), event(3, 'a', 'b')]);
+  const kinds = () => history.events(() => [], '2026-03-05T00:00:00.000Z').map((e) => [e.kind, e.at.slice(0, 10)]);
+  const registered = [...Array(3).fill(['attestation-registered', '2026-02-01']), ['rp-first-seen', '2026-02-01']].sort();
+  same('attestations that get their id are not new ones', kinds().sort(), [...registered, ['attestation-removed', '2026-03-02']].sort());
+  history.read([event(4, 'b')]);
+  same('... and are known by it from then on', kinds().sort(), [...registered, ['attestation-removed', '2026-03-02'], ['attestation-removed', '2026-03-04']].sort());
 }
 {
   const w = (wrpId, seq, status = 'active') => ({ wrpId, tradeName: `T${seq}`, status, lastSequenceNumber: String(seq), firstRegisteredAt: '2026-03-01T00:00:00.000Z', certificates: [], services: [], entitlements: [], x_source: { id: 'same', intendedUses: [], providedAttestations: [] } });
   same('two registrations with one hub id are one party, the later one', registeredParties([w('b', 9), w('a', 5), w('c', 12, 'cancelled')]).rps.map((r) => r.name), ['T9']);
+}
+
+{
+  // One word many times: looked up once, with the result of all of them.
+  const rps = ['Alpha Bank', 'Alpha Alpha Shop', 'Beta Bank'].map((name, i) => ({ id: `s${i}`, name, legalNames: [], description: { en: name }, uses: [], provides: [], certificates: [], roles: {} }));
+  const search = new SearchIndex(new Analytics({ rps, families: [] }));
+  const index = search.warm();
+  const queries = ['alpha', 'Alpha bank ALPHA', 'bank:bank bank', 'alpa beta', '- -', 'shop alpha alpha alpha'];
+  same('a search text finds what it did, in the same order', queries.map((q) => search.find(q)), queries.map((q) => index.search(q).map((r) => r.id)));
+  const lookedUp = [];
+  const { search: original } = index;
+  index.search = (q, options) => (lookedUp.push(q), original.call(index, q, options));
+  search.find('e '.repeat(100));
+  search.find('e:E:'.repeat(50));
+  same('a repeated word is looked up once', lookedUp, ['e', 'e']);
 }
 
 // ---- a running service
@@ -511,12 +570,12 @@ try {
 // ---- 11. An empty log
 const empty = await serve({ SYNC_DISABLED: 'true' });
 try {
-  const v = await validator(empty.base);
-  const urls = ['/x/vocabulary', '/x/stats/overview', '/x/stats/credentials', '/x/stats/credential?id=pid', '/x/stats/fields', '/x/stats/combinations', '/x/stats/ecosystem', '/x/uses', '/x/search', '/x/search?q=party', '/x/search/options', '/x/changes', '/x/quality', '/x/quality/findings'];
-  same('an empty log gives valid, empty answers', (await Promise.all(urls.map(v.check))).filter(Boolean), []);
-  const { meta, data } = await (await fetch(`${empty.base}/x/stats/overview`)).json();
-  check('... with nothing in them', data.parties === 0 && data.weeks.length === 0 && data.totalEvents === 0 && meta.recordedStates === 0 && meta.hubSyncedAt === new Date(0).toISOString());
-  check('no party and no field', (await fetch(`${empty.base}/x/parties/id-1`)).status === 404 && (await fetch(`${empty.base}/x/stats/field?key=${E('pid|family_name')}`)).status === 404);
+  const urls = ['/x/vocabulary', '/x/stats/overview', '/x/stats/credentials', '/x/stats/credential?id=pid', '/x/stats/fields', `/x/stats/field?key=${E('pid|family_name')}`, '/x/stats/combinations', '/x/stats/ecosystem', '/x/uses', '/x/search', '/x/search?q=party', '/x/search/options', '/x/parties/id-1', '/x/changes', '/x/quality', '/x/quality/findings'];
+  const answers = await Promise.all(urls.map((u) => fetch(empty.base + u)));
+  // Not an empty register, and no 404 for a party: a reader would keep that in place of its last good answer.
+  same('before the first sync there is no answer to keep', await Promise.all(answers.map(async (r) => [r.status, r.headers.get('cache-control'), (await r.json()).error])), urls.map(() => [503, 'no-store', 'not_ready']));
+  const { paths } = await (await fetch(`${empty.base}/openapi.json`)).json();
+  check('... as the OpenAPI document says', urls.every((u) => (paths[u.split('?')[0]] ?? paths['/x/parties/{id}']).get.responses['503']));
 } finally {
   empty.stop();
 }

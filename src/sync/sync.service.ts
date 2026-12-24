@@ -34,6 +34,11 @@ interface SyncState {
    * lists: when they were first absent, and from how many snapshots in a row.
    */
   missing?: Record<string, MissingWrp>;
+  /**
+   * published_at of the batches that only restate, with what a new mapping
+   * adds, the records the log already had: no new state of the register.
+   */
+  restated?: string[];
 }
 
 /**
@@ -48,6 +53,13 @@ interface MissingWrp {
   snapshots: number;
   /** syncedAt of the last hub snapshot counted. */
   lastSnapshot: string | null;
+}
+
+/** `next` says all that `prev` says and at most adds members to it. */
+function onlyAdds(prev: unknown, next: unknown): boolean {
+  if (!prev || !next || typeof prev !== 'object' || typeof next !== 'object') return prev === next;
+  if (Array.isArray(prev) && prev.length !== (next as unknown[]).length) return false;
+  return Object.entries(prev).every(([k, v]) => onlyAdds(v, (next as Record<string, unknown>)[k]));
 }
 
 /**
@@ -66,8 +78,8 @@ interface MissingWrp {
  * The log is append-only, so a wrong event can never be taken back. A
  * snapshot is therefore applied as a whole or not at all, and it is refused
  * (the sync fails and is tried again) when it is incomplete or when more
- * than MAX_MISSING_PERCENT of the registered WRPs are absent from it. A hub
- * status this mapping does not know never becomes a cancellation.
+ * than MAX_MISSING_PERCENT of the registered WRPs are newly absent from it.
+ * A hub status this mapping does not know never becomes a cancellation.
  */
 @Injectable()
 export class SyncService implements OnApplicationShutdown {
@@ -169,6 +181,8 @@ export class SyncService implements OnApplicationShutdown {
     const revokeEvents: NewEvent[] = [];
     const seen = new Set<string>();
     const nextRecords = new Map<string, RecordContent>();
+    // With another mapping than last time: whether the records only gain what it adds.
+    let restates = this.events.head > 0 && this.state.mappingVersion !== MAPPING_VERSION;
 
     for (const w of snap.wrps) {
       const wrpId = wrpIdOf(w);
@@ -195,6 +209,7 @@ export class SyncService implements OnApplicationShutdown {
       }
       const content = recordContent(w, wrpId, this.cfg.publicBaseUrl, this.cfg.defaultServiceIdentifier, prev, today, status);
       if (!prev || jcs(prev) !== jcs(content)) {
+        restates &&= !!prev && onlyAdds(prev, content);
         recordEvents.push(this.recordEvent(content));
         nextRecords.set(wrpId, content);
       }
@@ -237,9 +252,12 @@ export class SyncService implements OnApplicationShutdown {
     const absent = registered.filter(([wrpId]) => !seen.has(wrpId));
     // At least one, so that a small register can still lose a WRP.
     const allowed = Math.max(1, Math.floor((registered.length * this.cfg.maxMissingPercent) / 100));
-    if (absent.length > allowed) {
+    // Those absent before were accepted with an earlier snapshot. Counted again, they would add up
+    // while they wait for their cancellation, and a refused snapshot cancels nobody.
+    const lost = absent.filter(([wrpId]) => !this.state.missing?.[wrpId]).length;
+    if (lost > allowed) {
       throw new Error(
-        `Hub snapshot ${snap.syncedAt} refused: ${absent.length} of ${registered.length} registered WRPs are absent ` +
+        `Hub snapshot ${snap.syncedAt} refused: ${lost} of ${registered.length} registered WRPs are newly absent ` +
           `(at most ${allowed} accepted, MAX_MISSING_PERCENT=${this.cfg.maxMissingPercent})`,
       );
     }
@@ -261,6 +279,7 @@ export class SyncService implements OnApplicationShutdown {
       }
       const services = (prev.services ?? []).map((s) => ({ ...s, status: 'revoked' as const, revokedAt: s.revokedAt ?? today }));
       const content: RecordContent = { ...prev, registration_status: 'cancelled', services };
+      restates = false;
       recordEvents.push(this.recordEvent(content));
       nextRecords.set(wrpId, content);
       this.log.warn(`WRP ${wrpId} not listed by the hub since ${entry.since}; registration recorded as cancelled`);
@@ -270,6 +289,9 @@ export class SyncService implements OnApplicationShutdown {
     const batch: NewEvent[] = [...recordEvents, ...issueEvents.map(({ _order, ...e }) => e), ...revokeEvents];
     const appended = this.events.append(batch);
     this.state.missing = Object.keys(missing).length ? missing : undefined;
+    if (appended.length && restates && appended.length === recordEvents.length) {
+      this.state.restated = [...(this.state.restated ?? []), appended[0].published_at];
+    }
 
     for (const [k, v] of nextRecords) this.records.set(k, v);
     for (const e of appended) {

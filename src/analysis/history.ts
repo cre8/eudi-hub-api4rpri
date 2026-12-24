@@ -87,27 +87,45 @@ export function snapshotChanges(before: RelyingParty[], after: RelyingParty[], d
 /** A change found while reading the log. The party is named only when the events are asked for: by its latest name. */
 type Change = Pick<RegisterEvent, 'at' | 'kind' | 'detail'> & { wrpId: string };
 
-/** Everything the records of one WRP have said so far. */
+/** A cancelled registration is one the register no longer has. */
+const gone = (rp: RelyingParty): boolean => rp.status === 'cancelled';
+
+/** What the latest record of one wrpId says. */
+interface Registration {
+  party: RelyingParty;
+  /** The record has the hub's own list of uses and attestations (logs of early versions do not). */
+  detailed: boolean;
+}
+
+/** Everything the records of one party have said so far. */
 interface Seen {
-  wrpId: string;
+  /** By wrpId, the latest recorded last. Several when the party moved to another wrpId. */
+  registrations: Map<string, Registration>;
   /** Time of the first record, in place of a date the hub does not give. */
   firstSeen: string;
+  /** The registration that counts: the latest one that is not cancelled, if there is one. */
   latest: RelyingParty;
-  /** The latest record has the hub's own list of uses and attestations (logs of early versions do not). */
   detailed: boolean;
   /** Every intended use and attestation ever recorded, with its latest data. */
   uses: Map<string, IntendedUse>;
   provides: Map<string, ProvidedAttestation>;
 }
 
-/** Records name no id for an attestation: format, type and date stand in for it, counted if the same comes twice. */
-function withIds(provides: ProvidedAttestation[]): ProvidedAttestation[] {
+/** For attestations of records without their ids: format, type and date stand in for the id, counted if the same comes twice. */
+function standInIds(provides: ProvidedAttestation[]): string[] {
   const count = new Map<string, number>();
   return provides.map((a) => {
     const key = JSON.stringify([a.format, a.rawType, a.createdAt]);
     count.set(key, (count.get(key) ?? 0) + 1);
-    return { ...a, id: `${key}#${count.get(key)}` };
+    return `${key}#${count.get(key)}`;
   });
+}
+
+/** Gives the attestations known under a stand-in the id that a later record has for them. */
+function nameAttestations(seen: Seen, ids: Map<string, string>): void {
+  const named = (a: ProvidedAttestation) => ({ ...a, id: ids.get(a.id) ?? a.id });
+  for (const r of seen.registrations.values()) r.party.provides = r.party.provides.map(named);
+  seen.provides = new Map([...seen.provides.values()].map(named).map((a) => [a.id, a]));
 }
 
 /**
@@ -119,7 +137,9 @@ function withIds(provides: ProvidedAttestation[]): ProvidedAttestation[] {
  * withdrawn again leaves no trace, because only the latest date counts.
  */
 export class RegisterHistory {
+  /** By wrpId; a party that moved is there under each of its wrpIds. */
   private readonly parties = new Map<string, Seen>();
+  private readonly byHubId = new Map<string, Seen>();
   private readonly changes: Change[] = [];
   private readonly states = new Set<string>();
   /** The first batch of the log is the register as it was found, not a change. */
@@ -131,29 +151,45 @@ export class RegisterHistory {
     return this.count;
   }
 
-  /** How many different register states the log has recorded. */
-  get recordedStates(): number {
-    return this.states.size;
+  /** How many different register states the log has recorded. `restated`: times of batches that are none (see SyncState). */
+  recordedStates(restated: string[] = []): number {
+    return this.states.size - restated.filter((at) => this.states.has(at)).length;
   }
 
   read(events: LogEvent[]): void {
     for (const e of events) {
       this.count++;
       this.firstBatch ??= e.published_at;
-      this.states.add(e.published_at);
       if (e.event_type === 'registration_recorded' && e.registration_record) {
-        this.record(e.wrp_id, e.published_at, decodeJwsPayload<RegistrationRecordPayload>(e.registration_record.encoded));
+        const r = decodeJwsPayload<RegistrationRecordPayload>(e.registration_record.encoded);
+        const restates = !!r.x_source && this.parties.get(e.wrp_id)?.detailed === false;
+        this.record(e.wrp_id, e.published_at, r);
+        // An early version recorded every party again to add x_source: the register had not changed.
+        if (restates) continue;
       }
+      this.states.add(e.published_at);
     }
   }
 
   private record(wrpId: string, at: string, r: RegistrationRecordPayload): void {
-    const seen = this.parties.get(wrpId);
+    const hubId = r.x_source?.id;
+    let seen = this.parties.get(wrpId);
+    if (!seen && hubId) {
+      // The hub's id stays when a party moves to another wrpId, for example with its country.
+      const moved = this.byHubId.get(hubId);
+      if (moved?.latest.id === hubId) seen = moved;
+    }
     const before = seen?.latest;
-    const after = partyOfRecord(r, seen?.firstSeen ?? at);
-    after.provides = withIds(after.provides);
-    const detailed = !!r.x_source;
-    const gone = (rp: RelyingParty) => rp.status === 'cancelled';
+    const party = partyOfRecord(r, seen?.firstSeen ?? at);
+    const standIns = standInIds(party.provides);
+    if (seen) nameAttestations(seen, new Map(party.provides.flatMap((a, i) => (a.id ? [[standIns[i]!, a.id]] : []))));
+    party.provides = party.provides.map((a, i) => ({ ...a, id: a.id || standIns[i]! }));
+
+    const registrations = seen?.registrations ?? new Map<string, Registration>();
+    registrations.delete(wrpId);
+    registrations.set(wrpId, { party, detailed: !!r.x_source });
+    const all = [...registrations.values()];
+    const { party: after, detailed } = all.filter((x) => !gone(x.party)).at(-1) ?? all.at(-1)!;
 
     if (at !== this.firstBatch) {
       // A cancelled registration stays in the log, but for the register it is a party that has gone.
@@ -163,12 +199,13 @@ export class RegisterHistory {
       for (const { kind, detail } of found) this.changes.push({ wrpId, at, kind, detail });
     }
 
-    const next: Seen = seen ?? { wrpId, firstSeen: at, latest: after, detailed, uses: new Map(), provides: new Map() };
+    const next: Seen = seen ?? { registrations, firstSeen: at, latest: after, detailed, uses: new Map(), provides: new Map() };
     next.latest = after;
     next.detailed = detailed;
     for (const u of after.uses) next.uses.set(u.id, u);
     for (const a of after.provides) next.provides.set(a.id, a);
     this.parties.set(wrpId, next);
+    if (hubId) this.byHubId.set(hubId, next);
   }
 
   /**
@@ -176,7 +213,7 @@ export class RegisterHistory {
    * the changes seen before the log began.
    */
   events(certificates: (wrpId: string) => Certificate[], syncedAt: string, earlier: RegisterEvent[] = []): RegisterEvent[] {
-    const parties = [...this.parties.values()].sort((a, b) => (a.latest.id < b.latest.id ? -1 : 1));
+    const parties = [...new Set(this.parties.values())].sort((a, b) => (a.latest.id < b.latest.id ? -1 : 1));
     const dated = parties.map((p): Dated => {
       const current = new Set(p.latest.provides.map((a) => a.id));
       return {
@@ -184,7 +221,7 @@ export class RegisterHistory {
         name: p.latest.name,
         uses: [...p.uses.values()].sort((a, b) => (a.id < b.id ? -1 : 1)),
         provides: [...p.latest.provides, ...[...p.provides.values()].filter((a) => !current.has(a.id))],
-        certificates: certificates(p.wrpId),
+        certificates: [...p.registrations.keys()].flatMap(certificates),
       };
     });
 

@@ -144,7 +144,7 @@ export function sourceInfo(w: HubWrp): SourceInfo {
       .sort((a, b) => cmpUtf8(a.intendedUseId, b.intendedUseId)),
     providedAttestations: [...w.providedAttestations]
       .sort((a, b) => cmpUtf8(String(a.id), String(b.id)))
-      .map((p) => ({ format: p.format, meta: p.meta ?? {}, createdAt: isoOrUndefined(p.createdAt) })),
+      .map((p) => ({ id: p.id, format: p.format, meta: p.meta ?? {}, createdAt: isoOrUndefined(p.createdAt) })),
     certificateRevocations: revocations.length ? revocations : undefined,
     supervisoryAuthority: sa?.legalNames[0] && !hasContact(sa) ? { name: sa.legalNames[0], country: sa.country } : undefined,
   };

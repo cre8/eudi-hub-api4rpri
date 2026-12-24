@@ -61,7 +61,7 @@ const cert = (i, jti, extra = {}) => {
 /** What the fake hub serves: the list, its snapshot time, and optional faults. */
 const hub = { wrps: [], syncedAt: null, total: undefined, body: undefined };
 let snapNo = 0;
-const publish = (wrps, extra = {}) => Object.assign(hub, { wrps, syncedAt: `2026-01-${String(++snapNo).padStart(2, '0')}T00:00:00.000Z`, total: undefined, body: undefined }, extra);
+const publish = (wrps, extra = {}) => Object.assign(hub, { wrps, syncedAt: new Date(Date.UTC(2026, 0, ++snapNo)).toISOString(), total: undefined, body: undefined }, extra);
 
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
@@ -269,6 +269,71 @@ await sync.syncNow();
   const [a, b] = deriveRegister(log.upTo(log.head), new Date().toISOString()).wrps;
   check('authority without contact data is in x_source', !a.supervisoryAuthority && JSON.stringify(a.x_source.supervisoryAuthority) === '{"name":"Authority","country":"DE"}');
   check('authority with contact data is where it was', b.supervisoryAuthority?.name === 'Authority' && !('supervisoryAuthority' in b.x_source));
+}
+
+// 15. Departures that were each accepted do not add up to a refusal while they wait for their cancellation.
+mock.timers.enable({ apis: ['Date'], now: t0 });
+cfg = config({}); // at most 5 of 55, cancelled after 48 hours
+({ log, sync } = start());
+{
+  const refused = [];
+  let left = 0;
+  for (let h = 0; h <= 110; h += 2) {
+    at(h);
+    if (h === 6) left = 5;
+    if (h === 52) left = 6;
+    publish(range(55).slice(left));
+    await sync.syncNow();
+    if (sync.status().lastError) refused.push(`${h}: ${sync.status().lastError}`);
+  }
+  const cancelled = range(55).filter((_, i) => statusOf(log, idOf(i)) === 'cancelled').length;
+  check('5 and later 1 of 55 WRPs leave: never refused, all recorded as cancelled', !refused.length && cancelled === 6 && !sync.status().missing, refused[0] ?? `${cancelled} cancelled`);
+  publish(range(55).slice(10));
+  await sync.syncNow();
+  check('4 of the 49 left are absent: accepted', !sync.status().lastError && Object.keys(sync.status().missing).length === 4);
+  publish([]);
+  await sync.syncNow();
+  check('... an empty list is refused', /refused: 45 of 49/.test(sync.status().lastError ?? ''), sync.status().lastError);
+}
+mock.timers.reset();
+
+// 16. A batch that only adds what a new mapping knows is marked: the register has not changed.
+{
+  const offer = (id) => ({ id, format: 'dc+sd-jwt', meta: { vctValues: ['urn:example:pass'] }, createdAt: '2026-02-01T10:00:00.000Z' });
+  const before = [{ ...wrp(0), providedAttestations: [offer('a')] }, wrp(1)];
+  /** The log and state that the version before attestation ids and announced revocations left behind. */
+  const earlierVersion = async () => {
+    cfg = config({});
+    ({ log, sync } = start());
+    publish(before);
+    await sync.syncNow();
+    const file = path.join(cfg.dataDir, 'events.jsonl');
+    const lines = fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => {
+      const e = JSON.parse(l);
+      const [head, , signature] = e.registration_record.encoded.split('.');
+      const payload = decodeJwsPayload(e.registration_record.encoded);
+      for (const p of payload.x_source.providedAttestations) delete p.id;
+      e.registration_record.encoded = [head, Buffer.from(JSON.stringify(payload)).toString('base64url'), signature].join('.');
+      return JSON.stringify(e) + '\n';
+    });
+    fs.writeFileSync(file, lines.join(''));
+    fs.rmSync(path.join(cfg.dataDir, 'events.commit.json'));
+    const state = path.join(cfg.dataDir, 'sync.json');
+    fs.writeFileSync(state, JSON.stringify({ ...JSON.parse(fs.readFileSync(state, 'utf8')), mappingVersion: 2 }));
+    ({ log, sync } = start());
+  };
+  await earlierVersion();
+  publish([{ ...before[0], certificates: [] }, wrp(1)]);
+  await sync.syncNow();
+  const at = log.bySequence(3)?.published_at;
+  check('a record that only gains members is marked as restated', log.head === 3 && JSON.stringify(sync.status().restated) === JSON.stringify([at]), JSON.stringify(sync.status().restated));
+  publish([{ ...before[0], displayName: 'New name' }, wrp(1)]);
+  await sync.syncNow();
+  check('... a later change is not, and the mark stays', log.head === 4 && sync.status().restated.length === 1);
+  await earlierVersion();
+  publish([before[0], { ...wrp(1), displayName: 'New name' }]);
+  await sync.syncNow();
+  check('... nor a batch that also has a change of the register', log.head === 4 && !sync.status().restated);
 }
 
 server.close();

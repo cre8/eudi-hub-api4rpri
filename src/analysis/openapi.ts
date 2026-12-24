@@ -377,6 +377,7 @@ export function addAnalysis(doc: Record<string, any>): void {
           '304': { description: 'Unchanged since the ETag given in If-None-Match' },
           '400': { description: 'A parameter is malformed, or a register state is asked for (`as_of_sequence`, `evaluated_at`)' },
           ...(r.notFound ? { '404': { description: r.notFound } } : {}),
+          '503': { description: 'The register has not been read yet' },
         },
       },
     };

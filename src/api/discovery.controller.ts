@@ -82,7 +82,7 @@ function addExtensions(doc: Record<string, any>): void {
       id: { type: 'string', description: 'Identifier of the WRP in the source API.' },
       earliestKnownAt: { type: 'string', format: 'date-time', description: 'Earliest time the source data carries for this WRP (creation of an intended use or provided attestation, start of validity of a certificate). The WRP was registered no later than this; firstRegisteredAt is when this API first saw it.' },
       intendedUses: { type: 'array', items: { $ref: '#/components/schemas/XSourceIntendedUse' }, description: 'All intended uses of the source, also those without a registration certificate.' },
-      providedAttestations: { type: 'array', items: { type: 'object', properties: { format: { type: 'string' }, meta: { type: 'object' }, createdAt: { type: 'string', format: 'date-time' } } } },
+      providedAttestations: { type: 'array', items: { type: 'object', properties: { id: { type: 'string', description: 'Identifier of the attestation in the source API; not in records of earlier versions of this service.' }, format: { type: 'string' }, meta: { type: 'object' }, createdAt: { type: 'string', format: 'date-time' } } } },
       supervisoryAuthority: {
         type: 'object',
         description: 'Supervisory authority that the source names without email, phone or URI. An authority with contact data is in supervisoryAuthority of the WRP.',

@@ -150,7 +150,8 @@ export interface SourceInfo {
   /** Identifier of the WRP in the source API. */
   id: string;
   intendedUses: SourceIntendedUse[];
-  providedAttestations: Array<{ format: string; meta: Record<string, unknown>; createdAt?: string }>;
+  /** `id` is the identifier in the source API; records of earlier versions have none. */
+  providedAttestations: Array<{ id?: string; format: string; meta: Record<string, unknown>; createdAt?: string }>;
   /**
    * Certificates with a revocation date in the source, which can lie in the future. Without the
    * certificate status, so that an announced revocation taking effect does not change the record.

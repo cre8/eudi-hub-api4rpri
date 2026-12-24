@@ -1,9 +1,11 @@
 import { Inject, Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import * as fs from 'node:fs';
 import { gzipSync } from 'node:zlib';
-import { sha256Hex } from '../common/util';
+import { ApiError } from '../common/api-error';
+import { isoMs, sha256Hex } from '../common/util';
 import { APP_CONFIG, AppConfig } from '../config';
 import { EventLogService } from '../log/event-log.service';
+import { deriveRegister } from '../register/derive';
 import { RegisterService } from '../register/register.service';
 import { SyncService } from '../sync/sync.service';
 import { certificatesOf, registeredParties } from './adapter';
@@ -126,6 +128,7 @@ export class AnalysisService implements OnApplicationBootstrap {
    * after the current work, so that neither the sync nor other requests wait for all of it.
    */
   private warm(): void {
+    if (this.log.head === 0) return;
     const steps = [
       () => this.current(),
       () => this.current().model.index.warm(),
@@ -146,10 +149,18 @@ export class AnalysisService implements OnApplicationBootstrap {
 
   /** The latest register state. Only what has changed since the last call is computed. */
   current(): AnalysisState {
-    const { n, evaluatedAt } = this.reg.latest();
+    const n = this.log.head;
+    // An empty register would be a wrong answer, and readers would keep it in place of their last good one.
+    if (n === 0) throw new ApiError(503, 'The register has not been read yet');
+    // Everything relative ("valid", "in effect", "last 7 days") counts from the hub's own time, not from the clock.
+    const hub = Date.parse(this.sync.status().hubSyncedAt ?? '');
+    const syncedAt = Number.isNaN(hub) ? this.log.bySequence(n)!.published_at : new Date(hub).toISOString();
+    const evaluatedAt = isoMs(this.reg.canonicalTime(n, Date.parse(syncedAt)));
     const key = `${n}|${evaluatedAt}`;
     if (this.model?.key !== key) {
-      const { wrps } = this.reg.get(n, evaluatedAt);
+      // Not from the register service: its cache would keep a state per sync, and the checks of
+      // the signatures, which nothing here reads, take most of the time.
+      const { wrps } = deriveRegister(this.log.upTo(n), evaluatedAt);
       const parties = registeredParties(wrps);
       const analytics = new Analytics(parties);
       this.model = {
@@ -160,9 +171,6 @@ export class AnalysisService implements OnApplicationBootstrap {
         certificates: new Map(wrps.map((w) => [w.wrpId, certificatesOf(w)])),
       };
     }
-    // Everything relative ("in effect", "last 7 days") counts from the hub's own time, not from the clock.
-    const hub = Date.parse(this.sync.status().hubSyncedAt ?? '');
-    const syncedAt = Number.isNaN(hub) ? (this.log.bySequence(n)?.published_at ?? new Date(0).toISOString()) : new Date(hub).toISOString();
     if (this.state?.model !== this.model || this.state.syncedAt !== syncedAt) {
       this.state = this.stateOf(this.model, n, syncedAt);
       this.answers = new Map();
@@ -172,8 +180,7 @@ export class AnalysisService implements OnApplicationBootstrap {
 
   private stateOf(model: Model, n: number, syncedAt: string): AnalysisState {
     this.history.read(this.log.upTo(n).slice(this.history.length));
-    // Without a log there is nothing the earlier changes would lead up to.
-    const earlier = n > 0 ? this.earlier : undefined;
+    const { earlier } = this;
     const events = this.history.events(
       (wrpId) => model.certificates.get(wrpId) ?? [],
       syncedAt,
@@ -183,8 +190,8 @@ export class AnalysisService implements OnApplicationBootstrap {
       apiVersion: API_VERSION,
       state: sha256Hex(JSON.stringify([API_VERSION, ANALYSIS_RULES_VERSION, this.log.id, model.key, syncedAt, earlier])).slice(0, 16),
       hubSyncedAt: syncedAt,
-      historySince: earlier?.since ?? this.log.bySequence(1)?.published_at ?? syncedAt,
-      recordedStates: this.history.recordedStates + (earlier?.states ?? 0),
+      historySince: earlier?.since ?? this.log.bySequence(1)!.published_at,
+      recordedStates: this.history.recordedStates(this.sync.status().restated) + (earlier?.states ?? 0),
       rulesVersion: ANALYSIS_RULES_VERSION,
     };
     const a = model.analytics;

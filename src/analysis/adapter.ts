@@ -35,8 +35,8 @@ function rawParty(r: Registered, x: Extra): RawRelyingParty {
     isPublicSectorBody: r.isPSB,
     supervisoryAuthority: sa?.name ? { legalNames: [sa.name], email: contact?.email[0], phone: contact?.phone[0], uri: contact?.formURI[0] } : null,
     status: x.status,
-    // The record keeps no id for an attestation; the history gives them ids of its own.
-    providedAttestations: (r.x_source?.providedAttestations ?? []).map((p) => ({ id: '', format: p.format, meta: p.meta as RawCredentialMeta, createdAt: p.createdAt ?? x.firstSeen })),
+    // Records of early versions keep no id for an attestation; the history gives those ids of its own.
+    providedAttestations: (r.x_source?.providedAttestations ?? []).map((p) => ({ id: p.id ?? '', format: p.format, meta: p.meta as RawCredentialMeta, createdAt: p.createdAt ?? x.firstSeen })),
     intendedUses: (r.x_source?.intendedUses ?? []).map((u) => ({
       intendedUseId: u.intendedUseId,
       status: u.status,
@@ -52,9 +52,10 @@ function rawParty(r: Registered, x: Extra): RawRelyingParty {
 /** The hub lists registration certificates before access certificates, each by start of validity. */
 const certificateOrder = (c: RawCertificate) => `${c.certificateType === 'registration_certificate' ? 0 : 1}${c.validFrom}`;
 
-/** Every certificate ever issued to the WRP, in the order of the hub. */
-export function certificatesOf(w: WalletRelyingParty): Certificate[] {
-  return w.certificates
+/** Every certificate ever issued to the WRP, or to one party under several wrpIds, in the order of the hub. */
+export function certificatesOf(...registrations: WalletRelyingParty[]): Certificate[] {
+  return registrations
+    .flatMap((w) => w.certificates)
     .map((c): RawCertificate => ({
       certificateType: c.certificateType,
       status: c.status,
@@ -89,15 +90,22 @@ const byName = new Intl.Collator('de').compare;
 
 /** The parties registered now and the credential families in use, both in their fixed order. */
 export function registeredParties(wrps: WalletRelyingParty[]): Parties {
-  // While a party moves to another wrpId, two registrations can carry the same hub id: the later one counts.
-  const byId = new Map<string, { w: WalletRelyingParty; rp: RelyingParty }>();
+  // A party that moves to another wrpId has two registrations with the same hub id: the later one counts,
+  // and the certificates of both are the party's.
+  const byId = new Map<string, WalletRelyingParty[]>();
   for (const w of wrps) {
-    if (w.status === 'cancelled') continue;
-    const rp = partyOfState(w);
-    const other = byId.get(rp.id);
-    if (!other || Number(other.w.lastSequenceNumber) < Number(w.lastSequenceNumber)) byId.set(rp.id, { w, rp });
+    const id = w.x_source?.id ?? w.wrpId;
+    const same = byId.get(id);
+    if (same) same.push(w);
+    else byId.set(id, [w]);
   }
-  const rps = [...byId.values()].map((x) => x.rp).sort((a, b) => (a.id < b.id ? -1 : 1));
+  const rps: RelyingParty[] = [];
+  for (const registrations of byId.values()) {
+    const current = registrations.filter((w) => w.status !== 'cancelled').sort((a, b) => Number(a.lastSequenceNumber) - Number(b.lastSequenceNumber)).at(-1);
+    if (!current) continue;
+    rps.push({ ...partyOfState(current), certificates: certificatesOf(...registrations) });
+  }
+  rps.sort((a, b) => (a.id < b.id ? -1 : 1));
 
   // Types without a family become families of their own, so there is one list to read.
   const families: Family[] = FAMILIES.map((f) => ({ ...f }));

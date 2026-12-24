@@ -21,11 +21,13 @@ interface Doc {
   authority: string;
 }
 
+const wordsOf = (s: string): string[] => s.split(/[\s\-/:.,;()_|"'„“]+/u).filter(Boolean);
+
 function indexFor(a: Analytics): MiniSearch<Doc> {
   const index = new MiniSearch<Doc>({
     fields: ['name', 'legalNames', 'description', 'purposes', 'credentials', 'fields', 'authority'],
     searchOptions: { boost: { name: 3, legalNames: 2, credentials: 1.5 }, prefix: true, fuzzy: 0.2, combineWith: 'AND' },
-    tokenize: (s) => s.split(/[\s\-/:.,;()_|"'„“]+/u).filter(Boolean),
+    tokenize: wordsOf,
   });
   index.addAll(
     a.rps.map((rp) => ({
@@ -85,6 +87,15 @@ export class SearchIndex {
     return (this.index ??= indexFor(this.a));
   }
 
+  /** Ids of the parties a text finds, best match first. A repeated word is looked up once and counts as often as it is there. */
+  find(q: string): string[] {
+    const times = new Map<string, number>();
+    for (const w of wordsOf(q.toLowerCase())) times.set(w, (times.get(w) ?? 0) + 1);
+    return this.warm()
+      .search([...times.keys()].join(' '), { boostTerm: (w) => times.get(w) ?? 1 })
+      .map((r) => r.id as string);
+  }
+
   textOf(u: IntendedUse): string {
     let text = this.texts.get(u);
     if (text === undefined) {
@@ -114,7 +125,7 @@ export class RegisterSearch {
   search(p: SearchFilters, paging: Paging): Page<SearchHit> {
     const { a } = this;
     const q = (p.q ?? '').trim();
-    const ids = q ? this.index.warm().search(q).map((r) => r.id as string) : a.rps.map((r) => r.id);
+    const ids = q ? this.index.find(q) : a.rps.map((r) => r.id);
     const changed = p.changed ? partiesChangedIn(this.events, p.changed, (id) => !!a.rp(id)) : undefined;
     const finding = p.finding ? partiesWithFinding(this.issues, p.finding) : undefined;
     // The intended uses that ask for the given fields and combination, all in one use.
