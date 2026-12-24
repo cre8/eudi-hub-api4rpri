@@ -1,0 +1,43 @@
+{
+  "source": "Register states of 2026-12-20 and 2026-12-21 that the EUDI Hub Monitor crawled from the transparency API of the EUDI Hub. The state of 2026-12-21 is the one the event log of this mirror begins with, so only the one before it is counted in \"states\".",
+  "since": "2026-12-20T23:00:00.259Z",
+  "states": 1,
+  "events": [
+    {
+      "at": "2026-12-21T23:00:00.926Z",
+      "kind": "rp-added",
+      "party": {
+        "id": "01a297b3-e132-733b-90ea-5b1aa798c514",
+        "name": "Deutsche Telekom AG"
+      },
+      "detail": ""
+    },
+    {
+      "at": "2026-12-21T23:00:00.926Z",
+      "kind": "rp-added",
+      "party": {
+        "id": "01a297da-a9f5-77c8-b30c-023c0612582c",
+        "name": "openPetition gGmbH"
+      },
+      "detail": ""
+    },
+    {
+      "at": "2026-12-21T23:00:00.926Z",
+      "kind": "rp-added",
+      "party": {
+        "id": "01a298de-5c1b-737d-bc1a-2d038d86320c",
+        "name": "Siemens-Betriebs- krankenkasse K.d.ö.R."
+      },
+      "detail": ""
+    },
+    {
+      "at": "2026-12-21T23:00:00.926Z",
+      "kind": "rp-added",
+      "party": {
+        "id": "01a2994e-6c2a-7151-91dd-f3d3ae98546d",
+        "name": "SHOP APOTHEKE SERVICE GmbH"
+      },
+      "detail": ""
+    }
+  ]
+}

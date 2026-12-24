@@ -151,6 +151,21 @@ export interface SourceInfo {
   id: string;
   intendedUses: SourceIntendedUse[];
   providedAttestations: Array<{ format: string; meta: Record<string, unknown>; createdAt?: string }>;
+  /**
+   * Certificates with a revocation date in the source, which can lie in the future. Without the
+   * certificate status, so that an announced revocation taking effect does not change the record.
+   */
+  certificateRevocations?: SourceRevocation[];
+  /** Supervisory authority without any contact data, which supervisoryAuthority of the record cannot state. */
+  supervisoryAuthority?: { name: string; country: string };
+}
+
+/** Revocation of a certificate as the source register states it. */
+export interface SourceRevocation {
+  fingerprint: string;
+  revokedAt: string;
+  /** The value of the source, not mapped to Table 8. */
+  reason?: string;
 }
 
 /** Result of checking a certificate against the CA certificates of the source register. */
@@ -214,6 +229,8 @@ export interface Certificate {
   tokenId?: string;
   certificate: { mediaType: string; encoded: string };
   x_verification?: CertificateVerification;
+  /** Revocation date and reason as the source register gives them; a date in the future is an announced revocation. */
+  x_source?: { revokedAt: string; revocationReason?: string };
 }
 
 export interface RegistrationRecordEntry {
@@ -266,6 +283,7 @@ export interface WalletRelyingParty {
     /** All intended uses of the source, also those without a registration certificate. */
     intendedUses: Array<SourceIntendedUse & { certificateBacked: boolean }>;
     providedAttestations: SourceInfo['providedAttestations'];
+    supervisoryAuthority?: SourceInfo['supervisoryAuthority'];
   };
 }
 

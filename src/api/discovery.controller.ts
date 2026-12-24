@@ -3,6 +3,7 @@ import type { Request, Response } from 'express';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import YAML from 'yaml';
+import { addAnalysis, analysisUrls } from '../analysis/openapi';
 import { APP_CONFIG, AppConfig } from '../config';
 import { SignerService } from '../crypto/signer.service';
 import { EventLogService } from '../log/event-log.service';
@@ -82,13 +83,49 @@ function addExtensions(doc: Record<string, any>): void {
       earliestKnownAt: { type: 'string', format: 'date-time', description: 'Earliest time the source data carries for this WRP (creation of an intended use or provided attestation, start of validity of a certificate). The WRP was registered no later than this; firstRegisteredAt is when this API first saw it.' },
       intendedUses: { type: 'array', items: { $ref: '#/components/schemas/XSourceIntendedUse' }, description: 'All intended uses of the source, also those without a registration certificate.' },
       providedAttestations: { type: 'array', items: { type: 'object', properties: { format: { type: 'string' }, meta: { type: 'object' }, createdAt: { type: 'string', format: 'date-time' } } } },
+      supervisoryAuthority: {
+        type: 'object',
+        description: 'Supervisory authority that the source names without email, phone or URI. An authority with contact data is in supervisoryAuthority of the WRP.',
+        required: ['name'],
+        properties: { name: { type: 'string' }, country: { type: 'string' } },
+      },
+    },
+  };
+  const { earliestKnownAt: _e, ...recordProperties } = s.XSourceWrp.properties;
+  s.XSourceRecord = {
+    ...s.XSourceWrp,
+    properties: {
+      ...recordProperties,
+      certificateRevocations: {
+        type: 'array',
+        description: 'Certificates for which the source gives a revocation date, ordered by fingerprint. In the WRP this is x_source of the certificate.',
+        items: {
+          type: 'object',
+          required: ['fingerprint', 'revokedAt'],
+          properties: {
+            fingerprint: { $ref: '#/components/schemas/Fingerprint' },
+            revokedAt: { type: 'string', format: 'date-time', description: 'Can lie in the future: the revocation is announced and the certificate still valid.' },
+            reason: { type: 'string', description: 'Reason as the source gives it, for example affiliationChanged.' },
+          },
+        },
+      },
     },
   };
   const put = (name: string, prop: string, schema: Record<string, unknown>) => {
     if (s[name]?.properties) s[name].properties[prop] = schema;
   };
-  for (const n of ['WalletRelyingParty', 'RegistrationRecord']) put(n, 'x_source', { $ref: '#/components/schemas/XSourceWrp' });
+  put('WalletRelyingParty', 'x_source', { $ref: '#/components/schemas/XSourceWrp' });
+  put('RegistrationRecord', 'x_source', { $ref: '#/components/schemas/XSourceRecord' });
   put('Certificate', 'x_verification', { $ref: '#/components/schemas/XCertificateVerification' });
+  put('Certificate', 'x_source', {
+    type: 'object',
+    description: `${NOT_EN} Revocation of this certificate as the source register states it. Whether it is revoked is in status.`,
+    required: ['revokedAt'],
+    properties: {
+      revokedAt: { type: 'string', format: 'date-time', description: 'Can lie in the future: the revocation is announced and not yet in effect.' },
+      revocationReason: { type: 'string', description: 'Reason as the source gives it, not mapped to Table 8 (for example affiliationChanged).' },
+    },
+  });
   put('IntendedUse', 'x_source', {
     type: 'object',
     description: `${NOT_EN} What the source register says about this intended use.`,
@@ -228,6 +265,7 @@ function instanceDocument(cfg: AppConfig): Record<string, any> {
     delete sb.servedWRPServices;
   }
   addExtensions(doc);
+  addAnalysis(doc);
   // PRO-B.2-04
   for (const ops of Object.values<any>(doc.paths)) for (const op of Object.values<any>(ops)) if (op && typeof op === 'object' && op.responses) op.security = [];
   return doc;
@@ -284,6 +322,7 @@ export class DiscoveryController {
       feed_uri: `${b}/x/feed.atom`,
       source_ca_uri: `${b}/x/source-ca.pem`,
       ui_uri: `${b}/ui`,
+      ...analysisUrls(b),
     };
     res.setHeader('Cache-Control', 'public, max-age=60');
     res.status(200).type('application/json').send(JSON.stringify(body));
@@ -292,7 +331,7 @@ export class DiscoveryController {
   @Get('openapi.yaml')
   openapiYaml(@Res() res: Response): void {
     this.doc ??= instanceDocument(this.cfg);
-    res.type('application/yaml').send(YAML.stringify(this.doc));
+    res.type('application/yaml').send(YAML.stringify(this.doc, { aliasDuplicateObjects: false }));
   }
 
   @Get('openapi.json')

@@ -7,6 +7,7 @@ import * as http from 'node:http';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { createRequire } from 'node:module';
+import { mock } from 'node:test';
 
 const require = createRequire(import.meta.url);
 const { Logger } = require('@nestjs/common');
@@ -17,7 +18,8 @@ const { SignerService } = require('../dist/crypto/signer.service.js');
 const { HubClient } = require('../dist/hub/hub.client.js');
 const { SyncService } = require('../dist/sync/sync.service.js');
 const { SourceTrustService } = require('../dist/hub/source-trust.service.js');
-const { decodeJwsPayload } = require('../dist/common/util.js');
+const { decodeJwsPayload, fingerprint } = require('../dist/common/util.js');
+const { deriveRegister } = require('../dist/register/derive.js');
 
 let passed = 0;
 let failed = 0;
@@ -49,6 +51,13 @@ const wrp = (i, status = 'active') => ({
 const idOf = (i) => `DP:DE-du-${i}`;
 const range = (n) => Array.from({ length: n }, (_, i) => wrp(i));
 
+/** A registration certificate of WRP i as the hub lists it (its signature is not checked here). */
+const cert = (i, jti, extra = {}) => {
+  const part = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const encoded = `${part({ alg: 'ES256' })}.${part({ iat: 1767225600, exp: 1893456000, sub: idOf(i), jti })}.${part('signature')}`;
+  return { certificateType: 'registration_certificate', status: 'valid', validFrom: '', validUntil: '', tokenId: jti, certificate: { mediaType: 'application/jwt', encoded }, ...extra };
+};
+
 /** What the fake hub serves: the list, its snapshot time, and optional faults. */
 const hub = { wrps: [], syncedAt: null, total: undefined, body: undefined };
 let snapNo = 0;
@@ -60,6 +69,9 @@ const server = http.createServer((req, res) => {
   const offset = Number(u.searchParams.get('offset'));
   res.setHeader('content-type', 'application/json');
   if (hub.body !== undefined) return res.end(hub.body);
+  const etag = `"${hub.syncedAt}"`;
+  if (hub.etags && req.headers['if-none-match'] === etag) return res.writeHead(304).end();
+  if (hub.etags) res.setHeader('etag', etag);
   res.end(JSON.stringify({
     snapshot: { syncedAt: hub.syncedAt },
     data: hub.wrps.slice(offset, offset + limit),
@@ -68,8 +80,10 @@ const server = http.createServer((req, res) => {
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'api4rpri-sync-'));
-const cfg = loadConfig({ DATA_DIR: dir, HUB_BASE_URL: `http://127.0.0.1:${server.address().port}`, PUBLIC_BASE_URL: 'http://mirror.test', SOURCE_CA_URLS: '' });
+/** Configuration with a new data directory. */
+const config = (env) => loadConfig({ DATA_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'api4rpri-sync-')), HUB_BASE_URL: `http://127.0.0.1:${server.address().port}`, PUBLIC_BASE_URL: 'http://mirror.test', SOURCE_CA_URLS: '', ...env });
+// Checks 1 to 11 are about the number of snapshots; the minimum time has its own (12).
+let cfg = config({ CANCEL_AFTER_HOURS: '0' });
 const signer = new SignerService(cfg);
 await signer.init();
 
@@ -168,13 +182,94 @@ await sync.syncNow();
   const e = log.upTo(log.head).filter((x) => x.wrp_id === idOf(20)).pop();
   const src = decodeJwsPayload(e.registration_record.encoded).x_source;
   check('record carries the hub intended uses and dates (x_source)', log.head === 125 && src?.id === 'id-20' && src.intendedUses.map((u) => u.intendedUseId).join() === 'a,b' && src.intendedUses[0].createdAt === '2026-02-01T10:00:00.000Z');
-  const { deriveRegister } = require('../dist/register/derive.js');
   const w = deriveRegister(log.upTo(log.head), new Date().toISOString()).wrps.find((x) => x.wrpId === idOf(20));
   check('derived WRP: earliestKnownAt and intended uses without certificate', w.x_source?.earliestKnownAt === '2026-02-01T10:00:00.000Z' && w.x_source.intendedUses.length === 2 && w.x_source.intendedUses.every((u) => u.certificateBacked === false) && w.intendedUses.length === 0);
 }
 publish(withUses([use('a', '2026-02-01T10:00:00.000Z'), use('b', '2026-03-01T10:00:00.000Z')]));
 await sync.syncNow();
 check('the same intended uses in another order are not a change', log.head === 125);
+
+// 12. Several snapshots within a few hours do not cancel: CANCEL_AFTER_HOURS (default 48) must have passed too.
+const HOUR = 3_600_000;
+const t0 = Date.now();
+mock.timers.enable({ apis: ['Date'], now: t0 });
+const at = (hours) => mock.timers.setTime(t0 + hours * HOUR);
+cfg = config({});
+check('CANCEL_AFTER_HOURS defaults to 48', cfg.cancelAfterHours === 48);
+({ log, sync } = start());
+hub.etags = true;
+publish(range(3));
+await sync.syncNow();
+for (const h of [0, 2, 4, 6]) {
+  at(h);
+  publish(range(3).slice(1));
+  await sync.syncNow();
+}
+check('absent from 4 snapshots within 6 hours: not cancelled', log.head === 3 && sync.status().missing?.[idOf(0)]?.snapshots === 4 && !sync.status().lastError);
+({ log, sync } = start());
+check('the time of the first absence survives a restart', sync.status().missing?.[idOf(0)]?.since === new Date(t0).toISOString());
+at(47.9);
+publish(range(3).slice(1));
+await sync.syncNow();
+check('not cancelled just before 48 hours', log.head === 3 && sync.status().missing?.[idOf(0)]?.snapshots === 5);
+at(48);
+await sync.syncNow(); // the hub would answer 304
+check('cancelled after 48 hours, although the hub is unchanged since', log.head === 4 && statusOf(log, idOf(0)) === 'cancelled' && !sync.status().missing && !sync.status().lastError);
+publish(range(3).slice(2));
+await sync.syncNow();
+at(48 + 72);
+publish(range(3).slice(2));
+await sync.syncNow();
+check('absent for 72 hours but from 2 snapshots only: not cancelled', log.head === 4 && sync.status().missing?.[idOf(1)]?.snapshots === 2);
+publish(range(3).slice(1));
+await sync.syncNow();
+publish(range(3).slice(2));
+await sync.syncNow();
+check('a WRP that came back starts again with count and time', log.head === 4 && sync.status().missing?.[idOf(1)]?.snapshots === 1 && sync.status().missing[idOf(1)].since === new Date(t0 + 120 * HOUR).toISOString());
+mock.timers.reset();
+
+// 13. Revocations: the hub's date and reason are in the record; only the status revoked is an event.
+cfg = config({});
+({ log, sync } = start());
+const announced = { revokedAt: '2099-01-05T10:50:00+00:00', revocationReason: 'affiliationChanged' };
+const broken = { ...cert(0, 'broken', announced), certificate: { mediaType: 'application/jwt', encoded: 'not a certificate' } };
+const withCerts = (...certificates) => [{ ...wrp(0), certificates }, wrp(1)];
+publish(withCerts(cert(0, 'b', announced), cert(0, 'a'), cert(0, 'c', announced), broken));
+await sync.syncNow();
+{
+  const src = () => decodeJwsPayload(log.upTo(log.head).filter((x) => x.wrp_id === idOf(0) && x.event_type === 'registration_recorded').pop().registration_record.encoded).x_source;
+  const derived = () => deriveRegister(log.upTo(log.head), new Date().toISOString()).wrps.find((x) => x.wrpId === idOf(0));
+  const byToken = (id) => derived().certificates.find((c) => c.tokenId === id);
+  const revokedEvents = () => log.upTo(log.head).filter((x) => x.event_type === 'certificate_revoked');
+  const expected = ['b', 'c'].map((id) => ({ fingerprint: fingerprint(cert(0, id).certificate.encoded), revokedAt: '2099-01-05T10:50:00.000Z', reason: 'affiliationChanged' })).sort((x, y) => (x.fingerprint < y.fingerprint ? -1 : 1));
+  check('unparseable certificate is skipped, the others are issued', log.head === 5 && !sync.status().lastError, `head ${log.head}`);
+  check('record carries announced revocations with the raw reason, sorted', JSON.stringify(src().certificateRevocations) === JSON.stringify(expected));
+  check('no member without revocations', !('certificateRevocations' in decodeJwsPayload(log.bySequence(2).registration_record.encoded).x_source));
+  check('an announced revocation is not an event', revokedEvents().length === 0);
+  const b = byToken('b');
+  check('derived certificate: still valid, announcement in x_source', b.status === 'valid' && !('revokedAt' in b) && !('revocationReason' in b) && JSON.stringify(b.x_source) === JSON.stringify({ revokedAt: '2099-01-05T10:50:00.000Z', revocationReason: 'affiliationChanged' }));
+  check('derived certificate without a revocation has no x_source; the WRP does not repeat the list', !('x_source' in byToken('a')) && !('certificateRevocations' in derived().x_source));
+
+  publish(withCerts(cert(0, 'c', announced), cert(0, 'b', { ...announced, status: 'revoked' }), cert(0, 'a')));
+  await sync.syncNow();
+  check('the announced revocation takes effect: one event, no new record', log.head === 6 && revokedEvents().length === 1);
+  const r = byToken('b');
+  check('revoked certificate: Table 8 reason as before, raw reason in x_source', r.status === 'revoked' && r.revokedAt === '2099-01-05T10:50:00.000Z' && r.revocationReason === 'unspecified' && r.x_source.revocationReason === 'affiliationChanged');
+
+  publish(withCerts(cert(0, 'c'), cert(0, 'b', { ...announced, status: 'revoked' }), cert(0, 'a')));
+  await sync.syncNow();
+  check('a withdrawn announcement is a new record', log.head === 7 && src().certificateRevocations.length === 1 && !('x_source' in byToken('c')));
+}
+
+// 14. A supervisory authority without contact data is not lost.
+{
+  const sa = (extra) => ({ legalNames: ['Authority'], country: 'DE', email: null, phone: null, uri: null, ...extra });
+  publish([{ ...wrp(0), supervisoryAuthority: sa() }, { ...wrp(1), supervisoryAuthority: sa({ uri: 'https://authority.example' }) }]);
+  await sync.syncNow();
+  const [a, b] = deriveRegister(log.upTo(log.head), new Date().toISOString()).wrps;
+  check('authority without contact data is in x_source', !a.supervisoryAuthority && JSON.stringify(a.x_source.supervisoryAuthority) === '{"name":"Authority","country":"DE"}');
+  check('authority with contact data is where it was', b.supervisoryAuthority?.name === 'Authority' && !('supervisoryAuthority' in b.x_source));
+}
 
 server.close();
 console.log(`${passed}/${passed + failed} sync checks passed`);
