@@ -34,6 +34,11 @@ interface SyncState {
    * lists: when they were first absent, and from how many snapshots in a row.
    */
   missing?: Record<string, MissingWrp>;
+  /**
+   * Sequence numbers of the events appended because the mapping changed. They
+   * are new to the log, but say nothing new about the register.
+   */
+  remaps?: Array<{ from: number; to: number }>;
 }
 
 /**
@@ -117,6 +122,11 @@ export class SyncService implements OnApplicationShutdown {
     return { ...this.state };
   }
 
+  /** The event was appended because the mapping changed, not (or not only) because the register did. */
+  isRemap(sequence: number): boolean {
+    return (this.state.remaps ?? []).some((r) => sequence >= r.from && sequence <= r.to);
+  }
+
   /** Runs one synchronisation; concurrent calls share the running one. */
   syncNow(): Promise<void> {
     this.running ??= this.run().finally(() => (this.running = undefined));
@@ -135,7 +145,7 @@ export class SyncService implements OnApplicationShutdown {
         this.state.lastError = undefined;
         this.state.lastAppended = 0;
       } else {
-        const appended = this.apply(snap);
+        const appended = this.apply(snap, !current);
         this.state = {
           ...this.state,
           etag: snap.etag,
@@ -154,7 +164,7 @@ export class SyncService implements OnApplicationShutdown {
     writeFileAtomic(this.stateFile, JSON.stringify(this.state, null, 2));
   }
 
-  private apply(snap: HubSnapshot): number {
+  private apply(snap: HubSnapshot, remap: boolean): number {
     const today = isoDate(Date.now());
     const recordEvents: NewEvent[] = [];
     const issueEvents: Array<NewEvent & { _order: string }> = [];
@@ -256,6 +266,13 @@ export class SyncService implements OnApplicationShutdown {
 
     issueEvents.sort((a, b) => (a._order < b._order ? -1 : a._order > b._order ? 1 : 0));
     const batch: NewEvent[] = [...recordEvents, ...issueEvents.map(({ _order, ...e }) => e), ...revokeEvents];
+    if (remap && batch.length) {
+      // Saved before the events, so that they never appear without the mark. Marks beyond
+      // the head are left over from a batch that was not written.
+      const from = this.events.head + 1;
+      this.state.remaps = [...(this.state.remaps ?? []).filter((r) => r.to < from), { from, to: this.events.head + batch.length }];
+      writeFileAtomic(this.stateFile, JSON.stringify(this.state, null, 2));
+    }
     const appended = this.events.append(batch);
     this.state.missing = Object.keys(missing).length ? missing : undefined;
 

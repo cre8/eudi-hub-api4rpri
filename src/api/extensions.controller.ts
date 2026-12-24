@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { APP_CONFIG, AppConfig } from '../config';
 import { ApiError } from '../common/api-error';
+import { renderAtom } from '../common/atom';
 import { Certificate, LogEvent, WalletRelyingParty } from '../common/types';
 import { sha256Hex } from '../common/util';
 import { SourceTrustService } from '../hub/source-trust.service';
@@ -16,8 +17,6 @@ import { ResponderService } from './responder.service';
 const MAX_STREAMS = 200;
 const HEARTBEAT_MS = 25_000;
 const FEED_ENTRIES = 50;
-
-const xml = (s: string): string => s.replace(/[<>&"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** Fingerprint for a certificate identifier given as fingerprint, bare hex, or base64url SHA-256 (x5t#S256). */
 function asFingerprint(id: string): string | undefined {
@@ -206,28 +205,26 @@ export class ExtensionsController implements BeforeApplicationShutdown {
       certificate_issued: 'Certificate issued',
       certificate_revoked: 'Certificate revoked',
     };
-    const updated = entries[0]?.published_at ?? new Date(0).toISOString();
-    const self = `${b}/x/feed.atom${wrpId ? `?wrp_id=${encodeURIComponent(wrpId)}` : ''}`;
-    const title = `API4RPRI events${wrpId ? ` of ${names.get(wrpId) ?? wrpId}` : ''}${this.cfg.mirror ? ' (unofficial mirror)' : ''}`;
-    const body =
-      `<?xml version="1.0" encoding="utf-8"?>\n<feed xmlns="http://www.w3.org/2005/Atom">\n` +
-      `<title>${xml(title)}</title>\n<id>urn:uuid:${xml(this.log.id.log_id)}${wrpId ? `:${xml(wrpId)}` : ''}</id>\n` +
-      `<updated>${updated}</updated>\n<link rel="self" href="${xml(self)}"/>\n<link rel="alternate" type="text/html" href="${xml(b)}/ui"/>\n` +
-      `<author><name>${xml(this.cfg.mirrorOperator ?? this.cfg.registrarId)}</name></author>\n` +
-      entries
-        .map((e) => {
-          const who = names.get(e.wrp_id) ?? e.wrp_id;
-          const detail = e.event_type === 'certificate_revoked' ? ` (${e.revocation_reason}, effective ${e.effective_at})` : '';
-          return (
-            `<entry>\n<title>${xml(`${label[e.event_type] ?? e.event_type}: ${who}`)}</title>\n<id>urn:uuid:${xml(e.event_id)}</id>\n` +
-            `<updated>${e.published_at}</updated>\n` +
-            `<link rel="alternate" type="text/html" href="${xml(`${b}/ui#/wrp/${encodeURIComponent(e.wrp_id)}`)}"/>\n` +
-            `<link rel="related" type="application/json" href="${xml(`${b}/certificate-events/${e.event_id}`)}"/>\n` +
-            `<summary>${xml(`Event ${e.sequence_number}: ${label[e.event_type] ?? e.event_type} for ${who} (${e.wrp_id})${detail}`)}</summary>\n</entry>\n`
-          );
-        })
-        .join('') +
-      `</feed>\n`;
+    const body = renderAtom({
+      title: `API4RPRI events${wrpId ? ` of ${names.get(wrpId) ?? wrpId}` : ''}${this.cfg.mirror ? ' (unofficial mirror)' : ''}`,
+      id: `urn:uuid:${this.log.id.log_id}${wrpId ? `:${wrpId}` : ''}`,
+      self: `${b}/x/feed.atom${wrpId ? `?wrp_id=${encodeURIComponent(wrpId)}` : ''}`,
+      html: `${b}/ui`,
+      author: this.cfg.mirrorOperator ?? this.cfg.registrarId,
+      entries: entries.map((e) => {
+        const who = names.get(e.wrp_id) ?? e.wrp_id;
+        const what = label[e.event_type] ?? e.event_type;
+        const detail = e.event_type === 'certificate_revoked' ? ` (${e.revocation_reason}, effective ${e.effective_at})` : '';
+        return {
+          title: `${what}: ${who}`,
+          id: `urn:uuid:${e.event_id}`,
+          updated: e.published_at,
+          html: `${b}/ui#/wrp/${encodeURIComponent(e.wrp_id)}`,
+          json: `${b}/certificate-events/${e.event_id}`,
+          summary: `Event ${e.sequence_number}: ${what} for ${who} (${e.wrp_id})${detail}`,
+        };
+      }),
+    });
     res.setHeader('Cache-Control', 'public, max-age=300');
     res.status(200).type('application/atom+xml').send(body);
   }

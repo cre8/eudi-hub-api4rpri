@@ -282,6 +282,9 @@ ok(disc.x_extensions?.export_uri && disc.x_extensions.event_stream_uri && disc.x
   ok(feed.headers.get('content-type')?.startsWith('application/atom+xml') && (feedXml.match(/<entry>/g) ?? []).length === Math.min(50, head) && !/<title>[^<]*&(?!#\d+;)/.test(feedXml), 'Atom feed');
   const one = await (await get(`/x/feed.atom?wrp_id=${encodeURIComponent(w.wrpId)}`, null)).text();
   ok(one.includes('<entry>') && [...one.matchAll(/<summary>([^<]*)<\/summary>/g)].every((m) => m[1].includes(w.wrpId.replace(/[<>&"']/g, (ch) => `&#${ch.charCodeAt(0)};`))), 'feed of one WRP');
+  const reqFeed = await get('/x/attestation-requests.atom', null);
+  ok(reqFeed.status === 200 && reqFeed.headers.get('content-type')?.startsWith('application/atom+xml') && !!disc.x_extensions.attestation_requests_feed_uri, 'feed of new attestation requests');
+  ok((await get('/x/attestation-requests.atom?credentialmeta=x', null)).status === 400, 'its unknown parameters are refused');
   const ui = await get('/ui', 'text/html');
   ok(ui.status === 200 && ui.headers.get('content-security-policy')?.includes("default-src 'none'") && (await ui.text()).includes('<main'), 'page for people');
   ok((await get('/', 'text/html')).headers.get('location')?.endsWith('/ui'), 'browsers are sent to the page');

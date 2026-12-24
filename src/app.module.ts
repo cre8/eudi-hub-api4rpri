@@ -13,9 +13,11 @@ import { RegisterController } from './api/register.controller';
 import { LogController } from './api/log.controller';
 import { DiscoveryController } from './api/discovery.controller';
 import { ExtensionsController } from './api/extensions.controller';
+import { AttestationRequestsController } from './notify/attestation-requests.controller';
+import { AttestationRequestsService } from './notify/attestation-requests.service';
 
 @Module({
-  controllers: [DiscoveryController, RegisterController, LogController, ExtensionsController],
+  controllers: [DiscoveryController, RegisterController, LogController, ExtensionsController, AttestationRequestsController],
   providers: [
     { provide: APP_CONFIG, useFactory: (): AppConfig => loadConfig() },
     { provide: APP_FILTER, useClass: ApiExceptionFilter },
@@ -26,6 +28,7 @@ import { ExtensionsController } from './api/extensions.controller';
     SyncService,
     RegisterService,
     ResponderService,
+    AttestationRequestsService,
   ],
 })
 export class AppModule implements OnModuleInit, OnApplicationBootstrap {

@@ -65,7 +65,7 @@
 <body>
 <header class="top"><div class="wrap">
   <h1><a href="#/">Register of wallet-relying parties</a></h1>
-  <nav><a href="docs">API documentation</a><a href="x/feed.atom">Feed</a><a href=".well-known/registrar-api">Discovery</a></nav>
+  <nav><a href="docs">API documentation</a><a href="x/feed.atom">Feed</a><a href="x/attestation-requests.atom">New requests</a><a href=".well-known/registrar-api">Discovery</a></nav>
 </div></header>
 <div id="notice" role="note" hidden><div class="wrap"></div></div>
 <main class="wrap" id="main" aria-live="polite"></main>
@@ -131,6 +131,7 @@ function renderList() {
 }
 
 /* ---------- detail ---------- */
+const requestFeed = (params) => 'x/attestation-requests.atom?' + new URLSearchParams(params);
 function verification(v) {
   if (!v) return null;
   const text = { verified: 'signature verified', failed: 'signature not valid', issuer_unknown: 'issuer unknown' }[v.result];
@@ -168,7 +169,7 @@ function renderWrp(w, snapshot) {
         h('h3', null, langPick(u.purpose) || u.intendedUseIdentifier, badge(u.status)),
         h('dl', null,
           row('Identifier', h('span.mono', null, u.intendedUseIdentifier)),
-          row('Requested data', lines(u.credentials, (c) => [h('span.mono', null, (c.meta.vct_values || [c.meta.doctype_value]).join(', ')), ` (${c.format})`, c.claims.length ? ': ' + c.claims.map((cl) => cl.normalizedPath).join(', ') : ''])),
+          row('Requested data', lines(u.credentials, (c) => { const types = c.meta.vct_values || [c.meta.doctype_value]; return [h('span.mono', null, types.join(', ')), ` (${c.format})`, c.claims.length ? ': ' + c.claims.map((cl) => cl.normalizedPath).join(', ') : '', ' ', h('a.meta', { href: requestFeed(types.map((t) => ['credentialMeta', t])), title: 'Atom feed: relying parties that newly request this attestation' }, 'feed')]; })),
           row('Privacy policy', lines(u.privacyPolicy, (p) => ext(p.policyURI))),
           row('Created', u.x_source && u.x_source.createdAt ? fmt(u.x_source.createdAt) : null),
           row('First seen here', fmt(u.firstRegisteredAt)),
@@ -189,7 +190,8 @@ function renderWrp(w, snapshot) {
     h('section.card', null, h('h2', null, 'Data'), h('ul.plain', null,
       h('li', null, h('a', { href: raw('wrp/' + encodeURIComponent(w.wrpId)) }, 'This entry as JSON')),
       h('li', null, h('a', { href: raw('certificate-events?limit=500&wrp_id=' + encodeURIComponent(w.wrpId)) }, 'Its events in the log')),
-      h('li', null, h('a', { href: 'x/feed.atom?wrp_id=' + encodeURIComponent(w.wrpId) }, 'Feed of its events'))),
+      h('li', null, h('a', { href: 'x/feed.atom?wrp_id=' + encodeURIComponent(w.wrpId) }, 'Feed of its events')),
+      h('li', null, h('a', { href: requestFeed([['identifier', w.wrpId]]) }, 'Feed of attestations it newly requests'))),
       h('p.meta', null, `${w.registrationRecords.length} registration record${w.registrationRecords.length === 1 ? '' : 's'} · register state ${snapshot.as_of_sequence}, evaluated ${fmt(snapshot.evaluated_at)}`)));
   document.title = nameOf(w) + ' – Register of wallet-relying parties';
 }

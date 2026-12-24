@@ -179,6 +179,26 @@ function addExtensions(doc: Record<string, any>): void {
       responses: { '200': { description: 'Atom feed', content: { 'application/atom+xml': { schema: { type: 'string' } } } } },
     },
   };
+  doc.paths['/x/attestation-requests.atom'] = {
+    get: {
+      tags,
+      operationId: 'xAttestationRequests',
+      summary: 'Attestation types requested for the first time, as an Atom feed',
+      description:
+        `${NOT_EN} One entry when a WRP requests an attestation type (vct or doctype, in one format) that it did not request before, newest first, at most 50. ` +
+        'Read from the registration certificates and from the list of intended uses of the source register. Renewed certificates and further claims of a type already requested give no entry, ' +
+        'nor does what was already in the register at the first sync. Filters are combined with AND, and values are compared exactly.',
+      parameters: [
+        { name: 'identifier', in: 'query', schema: { type: 'string', maxLength: 500 }, description: 'wrpId or any other identifier of the WRP, for example its trade-register number. It need not be registered yet.' },
+        { name: 'credentialMeta', in: 'query', style: 'form', explode: true, schema: { type: 'array', minItems: 1, maxItems: 20, items: { type: 'string', maxLength: 500 } }, description: 'vct or doctype. Given more than once: any of them.' },
+        { name: 'credentialFormat', in: 'query', schema: { type: 'string', maxLength: 100 }, description: 'For example dc+sd-jwt or mso_mdoc.' },
+      ],
+      responses: {
+        '200': { description: 'Atom feed', content: { 'application/atom+xml': { schema: { type: 'string' } } } },
+        '400': { description: 'Unknown or invalid parameter' },
+      },
+    },
+  };
   doc.paths['/x/source-ca.pem'] = {
     get: {
       tags,
@@ -282,6 +302,7 @@ export class DiscoveryController {
       export_uri: `${b}/x/export`,
       event_stream_uri: `${b}/x/events/stream`,
       feed_uri: `${b}/x/feed.atom`,
+      attestation_requests_feed_uri: `${b}/x/attestation-requests.atom`,
       source_ca_uri: `${b}/x/source-ca.pem`,
       ui_uri: `${b}/ui`,
     };

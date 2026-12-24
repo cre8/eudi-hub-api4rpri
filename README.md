@@ -11,6 +11,7 @@ npm run build
 PORT=3486 PUBLIC_BASE_URL=http://localhost:3486 npm start
 BASE=http://localhost:3486 node test/e2e.mjs   # about 160 checks against a running instance
 node test/sync.mjs                             # sync guards against a fake hub
+node test/notify.mjs                           # new attestation requests: detection and feed
 node test/verify.mjs                           # verification helper against the service's Merkle tree
 ```
 
@@ -139,6 +140,7 @@ None of this is part of EN 319 486. Resources are under `/x`, members are named 
 | **Download** | `GET /x/export` lists the files of a register state with URL, size and SHA-256; as a signed statement it vouches for them. `wrp.jsonl` has one WRP per line. The URL names a fixed state, so the file never changes |
 | **Event stream** | `GET /x/events/stream` (Server-Sent Events): new events as they are published. `after_sequence` or `Last-Event-ID` replays everything after a sequence number, so a client that reconnects misses nothing |
 | **Feed** | `GET /x/feed.atom`: the latest 50 events, optionally `?wrp_id=` |
+| **New attestation requests** | `GET /x/attestation-requests.atom`: an entry when a WRP requests a `vct` or doctype for the first time. Optional `?identifier=` (wrpId or another identifier, also one that is not registered yet), `credentialMeta=` (up to 20 times: any of them) and `credentialFormat=`. See below |
 | **Page for people** | `/ui`: search, and one page per WRP with its registration, intended uses and certificates. A browser that opens `/` is sent there |
 | **Verification helper** | `tools/api4rpri-verify.mjs`, see below |
 
@@ -147,7 +149,16 @@ How the hub data gets there:
 - **`x_source` is part of the registration record**, so it is in the log and every earlier state has it. A change of the hub's intended uses is therefore a new record. The first sync after an upgrade from a version without `x_source` writes one new record per WRP.
 - **`earliestKnownAt`** is the earliest time the hub data carries for the WRP: creation of an intended use or provided attestation, or the start of validity of a certificate. The hub publishes no registration date, so this is an upper bound: the WRP was registered no later. `firstRegisteredAt` stays the time this service first saw it.
 - **`x_verification` covers signatures only**: that an access certificate was issued by one of the hub's CAs, and that a registration certificate was signed with a certificate one of them issued. Period of validity and revocation are in `status`. CA certificates are only ever added, so a result can change from `issuer_unknown` to `verified` and never back. The CA certificates are read from the hub's website over TLS; this is the same trust as reading the register data from the hub.
-- **There are no webhooks.** The API is read-only (API-5.1.1-05), and a webhook needs a way to register one.
+- **There are no webhooks.** The API is read-only (API-5.1.1-05), and a webhook needs a way to register one. Webhooks and e-mail are planned, see [docs/proposals/notifications.md](docs/proposals/notifications.md).
+
+### New attestation requests
+
+`/x/attestation-requests.atom` is derived from the event log. A request is new when a WRP requests a type, in one format, that it did not request before. The types are read from the registration certificates and from the hub's own list of intended uses, so a request without a registration certificate counts too and is marked.
+
+- No entry: renewed certificates, further claims of a type already requested, a type dropped and requested again, cancelled WRPs, and revoked or expired certificates.
+- What was in the register at the first sync is not new, nor is what a sync adds only because the mapping changed. `sync.json` keeps the sequence numbers of such syncs (`remaps`).
+- Values are compared exactly. The PID, for example, is requested under several types: `urn:eudi:pid:de:1`, `eu.europa.ec.eudi.pid.1` and others.
+- An unknown parameter is an error, because a filter with a typing error in its name would match everything.
 
 ### Verification helper
 

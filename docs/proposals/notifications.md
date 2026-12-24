@@ -1,6 +1,6 @@
 # Proposal: webhook and e-mail notifications
 
-Status: draft for decision, 2026-12-24. Nothing here is implemented.
+Status: accepted 2026-12-24, with the suggested answers to the [decisions](#decisions). Step 1 (detection and feed) is implemented; steps 2 and 3 are not.
 
 ## Summary
 
@@ -20,13 +20,13 @@ The main consequences:
 - The service stores personal data (e-mail addresses) for the first time, and sends requests to addresses that strangers enter. Most of the design below deals with these two points.
 - The feature is off by default.
 
-Five decisions are needed, listed [at the end](#decisions-needed).
+The decisions taken are listed [at the end](#decisions).
 
 ## What counts as "new"
 
 The event log has no event for "asks for a new attestation". Its events are whole registration records and certificates, so the fact has to be derived.
 
-**Rule:** a relying party newly requests type T when T appears for the first time in the events of its `wrpId`. T is read from two places:
+**Rule:** a relying party newly requests type T when it requests T, in one format, for the first time in the events of its `wrpId`. Cancelled relying parties and revoked or expired certificates do not count as requesting. T is read from two places:
 
 | Source | Contains |
 |---|---|
@@ -120,16 +120,20 @@ One message per subscription and sync, with everything that matched. A webhook r
   "log_epoch": 1,
   "matches": [
     {
-      "id": "sha-256:…",
+      "id": "0f3c…",
       "wrp_id": "DP:DE-…",
       "name": "Example GmbH",
       "wrp_status": "active",
       "new_wrp": true,
       "credential": { "format": "dc+sd-jwt", "type": "urn:eudi:pid:de:1" },
-      "claims": ["given_name", "age_equal_or_over.18"],
-      "intended_use_id": "…",
-      "purpose": [{ "lang": "en", "content": "…" }],
-      "certificate_backed": true,
+      "intended_uses": [
+        {
+          "intended_use_id": "…",
+          "purpose": [{ "lang": "en", "content": "…" }],
+          "claims": ["given_name", "age_equal_or_over.18"],
+          "certificate_backed": true
+        }
+      ],
       "event_id": "…",
       "sequence_number": "302",
       "links": { "wrp": "https://registrar.eudi-wallet.dev/wrp/…", "ui": "https://registrar.eudi-wallet.dev/ui#/wrp/…" }
@@ -184,7 +188,19 @@ hub → sync → event log (committed) → detect → match filters → webhook 
 | `assets/ui.html` | buttons, form, pages for confirming and unsubscribing |
 | `deploy/`, `Dockerfile`, compose | second volume, new settings, rate limit |
 | `README.md` | replaces "There are no webhooks" |
-| Dependencies | `nodemailer` (MIT-0, no dependencies of its own) |
+| Dependencies | Official NestJS packages where they fit, see below |
+
+Packages:
+
+| Package | For | Step |
+|---|---|---|
+| `class-validator`, `class-transformer` | Nest's `ValidationPipe`: one filter class for the feed and for subscriptions | 1 |
+| `@nestjs/event-emitter` | tells the delivery about new events, in place of the listeners in `EventLogService` | 2 |
+| `@nestjs/schedule` | retries, deleting unconfirmed and paused subscriptions | 2 |
+| `@nestjs/throttler` | limits in the service, in addition to Traefik | 2 |
+| `nodemailer` (MIT-0, no dependencies of its own) | SMTP; NestJS has no official mail package | 3 |
+
+Webhooks are sent with Node's `https` and not with `@nestjs/axios`, because the address has to be checked on the connection itself.
 
 New settings:
 
@@ -200,7 +216,7 @@ New settings:
 
 Each step can be merged and used on its own.
 
-1. **Detection and a filtered feed.** `GET /x/attestation-requests.atom?identifier=…&credentialMeta=…` lists the matches. This already serves anyone with a feed reader, stores no personal data, and shows on real data whether the rule for "new" is right.
+1. **Detection and a filtered feed (done).** `GET /x/attestation-requests.atom?identifier=…&credentialMeta=…` lists the matches. This already serves anyone with a feed reader, stores no personal data, and shows on real data whether the rule for "new" is right.
 2. **Webhooks**, including the subscription API and the address checks.
 3. **E-mail**, including confirmation, unsubscribing and the pages in `/ui`.
 
@@ -229,10 +245,10 @@ Each step can be merged and used on its own.
 - User accounts. The token is the only way to manage a subscription.
 - Chat integrations. Webhooks cover tools that accept any JSON.
 
-## Decisions needed
+## Decisions
 
-1. **Uses without a certificate:** should the hub's own list also trigger a notification? *Suggested: yes, marked with `certificate_backed: false`.*
-2. **Same process or separate service?** *Suggested: same process, off by default.*
-3. **More claims of a known type:** report them too? *Suggested: not in the first version.*
-4. **Mail relay and sender address:** which provider, and which domain? SPF, DKIM and DMARC have to be set up for it. Needed for step 3 only.
-5. **Backup:** is it acceptable that subscriptions are lost if the server is lost? *Suggested: yes. Otherwise a separate backup that is kept for a few days only.*
+1. **Uses without a certificate:** the hub's own list also triggers a notification, marked with `certificate_backed: false`.
+2. **Same process**, off by default.
+3. **More claims of a known type** are not reported in the first version.
+4. **Mail relay and sender address: still open.** Provider and domain are needed for step 3 only. SPF, DKIM and DMARC have to be set up for the domain.
+5. **Backup:** subscriptions are not backed up. If the server is lost, people subscribe again.
