@@ -20,6 +20,7 @@ services:
       MIRROR_OPERATOR: ${MIRROR_OPERATOR:-}
       OPERATED_FOR_REGISTRAR: ${OPERATED_FOR_REGISTRAR:-}
       CANCEL_AFTER_SNAPSHOTS: ${CANCEL_AFTER_SNAPSHOTS:-}
+      CANCEL_AFTER_HOURS: ${CANCEL_AFTER_HOURS:-}
       MAX_MISSING_PERCENT: ${MAX_MISSING_PERCENT:-}
       SOURCE_CA_PATH: ${SOURCE_CA_PATH:-}
       REGISTER_COUNTRY: ${REGISTER_COUNTRY:-DE}
@@ -29,8 +30,16 @@ services:
       SIGNING_KEY_PATH: ${SIGNING_KEY_PATH:-}
       SIGNING_CHAIN_PATH: ${SIGNING_CHAIN_PATH:-}
       TRUST_ANCHOR_PATH: ${TRUST_ANCHOR_PATH:-}
+      # Webhook and e-mail notifications (README):
+      NOTIFICATIONS_ENABLED: ${NOTIFICATIONS_ENABLED:-}
+      SMTP_URL: ${SMTP_URL:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      PRIVACY_NOTICE_URL: ${PRIVACY_NOTICE_URL:-}
+      MAX_SUBSCRIPTIONS: ${MAX_SUBSCRIPTIONS:-}
     volumes:
       - api4rpri-data:/data
+      # Subscriptions (personal data): not part of the backup
+      - api4rpri-notify:/notify
       # - ./keys:/keys:ro
     expose:
       - '3000'
@@ -58,6 +67,7 @@ services:
 
 volumes:
   api4rpri-data:
+  api4rpri-notify:
 
 networks:
   traefik:

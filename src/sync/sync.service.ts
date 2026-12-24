@@ -34,6 +34,11 @@ interface SyncState {
    * lists: when they were first absent, and from how many snapshots in a row.
    */
   missing?: Record<string, MissingWrp>;
+  /**
+   * Sequence numbers of the events appended because the mapping changed. They
+   * are new to the log, but say nothing new about the register.
+   */
+  remaps?: Array<{ from: number; to: number }>;
 }
 
 /**
@@ -56,7 +61,8 @@ interface MissingWrp {
  * two snapshots:
  *  - registration_recorded when a WRP appears, when its registered
  *    information or status changes, or (status cancelled) when it has been
- *    absent from CANCEL_AFTER_SNAPSHOTS hub snapshots in a row;
+ *    absent from CANCEL_AFTER_SNAPSHOTS hub snapshots in a row and for at
+ *    least CANCEL_AFTER_HOURS;
  *  - certificate_issued for every certificate not yet in the log;
  *  - certificate_revoked when the hub reports a certificate as revoked.
  * Within one batch records come first, then issuances, then revocations
@@ -117,6 +123,11 @@ export class SyncService implements OnApplicationShutdown {
     return { ...this.state };
   }
 
+  /** The event was appended because the mapping changed, not (or not only) because the register did. */
+  isRemap(sequence: number): boolean {
+    return (this.state.remaps ?? []).some((r) => sequence >= r.from && sequence <= r.to);
+  }
+
   /** Runs one synchronisation; concurrent calls share the running one. */
   syncNow(): Promise<void> {
     this.running ??= this.run().finally(() => (this.running = undefined));
@@ -135,7 +146,7 @@ export class SyncService implements OnApplicationShutdown {
         this.state.lastError = undefined;
         this.state.lastAppended = 0;
       } else {
-        const appended = this.apply(snap);
+        const appended = this.apply(snap, !current);
         this.state = {
           ...this.state,
           etag: snap.etag,
@@ -154,7 +165,7 @@ export class SyncService implements OnApplicationShutdown {
     writeFileAtomic(this.stateFile, JSON.stringify(this.state, null, 2));
   }
 
-  private apply(snap: HubSnapshot): number {
+  private apply(snap: HubSnapshot, remap: boolean): number {
     const today = isoDate(Date.now());
     const recordEvents: NewEvent[] = [];
     const issueEvents: Array<NewEvent & { _order: string }> = [];
@@ -223,7 +234,7 @@ export class SyncService implements OnApplicationShutdown {
     }
 
     // WRPs that the hub no longer lists. Their registration is recorded as
-    // cancelled only after they stayed away for several snapshots.
+    // cancelled only after they stayed away for several snapshots and long enough.
     const registered = [...this.records].filter(([, r]) => r.registration_status !== 'cancelled');
     const absent = registered.filter(([wrpId]) => !seen.has(wrpId));
     // At least one, so that a small register can still lose a WRP.
@@ -242,9 +253,10 @@ export class SyncService implements OnApplicationShutdown {
         : m.lastSnapshot === snap.syncedAt
           ? m // the same hub snapshot read again
           : { since: m.since, snapshots: m.snapshots + 1, lastSnapshot: snap.syncedAt };
-      if (entry.snapshots < this.cfg.cancelAfterSnapshots) {
+      const hours = (Date.now() - Date.parse(entry.since)) / 3_600_000;
+      if (entry.snapshots < this.cfg.cancelAfterSnapshots || hours < this.cfg.cancelAfterHours) {
         missing[wrpId] = entry;
-        this.log.warn(`WRP ${wrpId} not listed by the hub (${entry.snapshots} of ${this.cfg.cancelAfterSnapshots} snapshots before cancellation)`);
+        this.log.warn(`WRP ${wrpId} not listed by the hub (before cancellation: ${entry.snapshots} of ${this.cfg.cancelAfterSnapshots} snapshots, ${Math.floor(hours)} of ${this.cfg.cancelAfterHours} hours)`);
         continue;
       }
       const services = (prev.services ?? []).map((s) => ({ ...s, status: 'revoked' as const, revokedAt: s.revokedAt ?? today }));
@@ -256,6 +268,13 @@ export class SyncService implements OnApplicationShutdown {
 
     issueEvents.sort((a, b) => (a._order < b._order ? -1 : a._order > b._order ? 1 : 0));
     const batch: NewEvent[] = [...recordEvents, ...issueEvents.map(({ _order, ...e }) => e), ...revokeEvents];
+    if (remap && batch.length) {
+      // Saved before the events, so that they never appear without the mark. Marks beyond
+      // the head are left over from a batch that was not written.
+      const from = this.events.head + 1;
+      this.state.remaps = [...(this.state.remaps ?? []).filter((r) => r.to < from), { from, to: this.events.head + batch.length }];
+      writeFileAtomic(this.stateFile, JSON.stringify(this.state, null, 2));
+    }
     const appended = this.events.append(batch);
     this.state.missing = Object.keys(missing).length ? missing : undefined;
 

@@ -1,4 +1,5 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -12,6 +13,9 @@ interface LogIdentity {
   log_id: string;
   log_epoch: number;
 }
+
+/** Emitted after each batch, once its events are visible. */
+export const LOG_APPENDED = 'log.appended';
 
 export type NewEvent = Omit<LogEvent, 'event_id' | 'sequence_number' | 'published_at'>;
 
@@ -43,10 +47,11 @@ export class EventLogService {
   private file!: string;
   private commitFile!: string;
   private commit: Commit = { length: 0, head: 0 };
-  /** Listeners notified after each append batch. */
-  private listeners: Array<() => void> = [];
 
-  constructor(@Inject(APP_CONFIG) private readonly cfg: AppConfig) {}
+  constructor(
+    @Inject(APP_CONFIG) private readonly cfg: AppConfig,
+    @Optional() private readonly emitter?: EventEmitter2,
+  ) {}
 
   init(): void {
     fs.mkdirSync(this.cfg.dataDir, { recursive: true });
@@ -136,12 +141,8 @@ export class EventLogService {
     this.writeCommit({ length: this.commit.length + data.length, head: this.events.length + out.length });
     // Index only after the commit: an event becomes visible once it is durable.
     for (const e of out) this.index(e);
-    for (const l of this.listeners) l();
+    this.emitter?.emit(LOG_APPENDED);
     return out;
-  }
-
-  onAppend(l: () => void): void {
-    this.listeners.push(l);
   }
 
   get head(): number {
