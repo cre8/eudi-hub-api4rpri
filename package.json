@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Middleware that mirrors the EUDI Hub Transparency API as an ETSI EN 319 486 (draft V0.0.3) API4RPRI",
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "node dist/main.js",

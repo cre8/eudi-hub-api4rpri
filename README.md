@@ -258,3 +258,9 @@ patched for the first two items:
 3. Clause B.1 names `info.version 0.0.5`, but the content of the draft (WrpReference, service model, change history 0.0.3) is that of yaml 0.0.6.
 4. `Identifier.type` is [1..1] in Table A.2 but optional in the yaml; `typeCode` in the yaml also allows `NTR` and `PSD`, which Table A.16 does not list.
 5. The yaml does not enforce "legalPerson or naturalPerson" (A.2.1) or "at least one of supportURI, email, phone".
+
+## License
+
+[Apache-2.0](LICENSE), except `assets/api4rpri.yaml`: ETSI's OpenAPI document from
+Draft ETSI EN 319 486, which ETSI publishes under BSD-3-Clause (see its
+`info.license`). The register data comes from the EUDI Hub and is not covered.
