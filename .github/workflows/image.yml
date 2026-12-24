@@ -4,7 +4,9 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+    paths-ignore: ['monitor/**', '.github/workflows/monitor.yml']
   pull_request:
+    paths-ignore: ['monitor/**', '.github/workflows/monitor.yml']
   workflow_dispatch:
 
 permissions:

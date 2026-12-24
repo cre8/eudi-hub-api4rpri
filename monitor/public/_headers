@@ -1,0 +1,8 @@
+# No Cache-Control here: Cloudflare would send it on 404 answers too, and a browser that
+# asked for a new asset during a deploy's propagation would keep the error page. The
+# default lets browsers revalidate with the ETag.
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Content-Security-Policy: default-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+  Permissions-Policy: camera=(), microphone=(), geolocation=()

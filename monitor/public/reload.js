@@ -1,0 +1,67 @@
+// Right after a deploy, some of Cloudflare's servers can answer the new page before they have its
+// new script or stylesheet, which would leave the page blank. Reload a few times until they do.
+// This file has no hash in its name, so it is there during a deploy, and it is not inline, as the CSP forbids that.
+(function () {
+  var KEY = 'reload-attempts';
+  var DELAYS = [2000, 5000, 10000, 20000];
+  var failed = false;
+  var lang = navigator.language;
+  try {
+    lang = localStorage.getItem('lang') || lang;
+  } catch (err) {
+    // The browser's language it is.
+  }
+  var german = /^de/i.test(lang);
+
+  function say(en, de) {
+    var el = document.querySelector('#main .loading');
+    if (el) el.textContent = german ? de : en;
+  }
+
+  // Errors of elements do not bubble, so this listens in the capture phase.
+  window.addEventListener(
+    'error',
+    function (e) {
+      var el = e.target;
+      var isAsset = el instanceof HTMLScriptElement || (el instanceof HTMLLinkElement && el.rel === 'stylesheet');
+      if (!isAsset || failed) return;
+      failed = true;
+      var delay;
+      try {
+        var n = Number(sessionStorage.getItem(KEY)) || 0;
+        delay = DELAYS[n];
+        sessionStorage.setItem(KEY, String(n + 1));
+      } catch (err) {
+        // Without storage the attempts cannot be counted, and an endless reload is worse than a message.
+        delay = undefined;
+      }
+      if (delay === undefined) {
+        document.addEventListener('DOMContentLoaded', giveUp);
+        if (document.readyState !== 'loading') giveUp();
+        return;
+      }
+      var wait = function () {
+        say('A new version is being published. This page reloads in a moment …', 'Eine neue Version wird gerade veröffentlicht. Die Seite lädt gleich neu …');
+      };
+      document.addEventListener('DOMContentLoaded', wait);
+      if (document.readyState !== 'loading') wait();
+      setTimeout(function () {
+        location.reload();
+      }, delay);
+    },
+    true,
+  );
+
+  function giveUp() {
+    say('This page could not be loaded. Please reload it in a few minutes.', 'Die Seite konnte nicht geladen werden. Bitte laden Sie sie in ein paar Minuten neu.');
+  }
+
+  // Everything arrived: the next deploy starts counting anew. After giving up, so does a reload by hand.
+  window.addEventListener('load', function () {
+    try {
+      if (!failed || Number(sessionStorage.getItem(KEY)) > DELAYS.length) sessionStorage.removeItem(KEY);
+    } catch (err) {
+      // Nothing was counted.
+    }
+  });
+})();

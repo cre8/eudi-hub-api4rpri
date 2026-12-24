@@ -1,9 +1,7 @@
 /**
  * Shapes of the analysis resources under /x, which the EUDI Hub Monitor reads.
- * Types only and without imports, so the same file can stand in both repositories:
- *   eudi-hub-api4rpri  src/analysis/contract.ts
- *   eudi-hub-monitor   src/lib/contract.ts
- * Change both together. A change that breaks a reader raises API_VERSION on both sides.
+ * Types only and without imports: the monitor (monitor/src/lib/contract.ts) takes them from here.
+ * A change that breaks a reader raises API_VERSION on both sides.
  *
  * None of this is register data as such: credential families, field names and purpose
  * categories are the rules of this service. `meta.rulesVersion` names their version.
