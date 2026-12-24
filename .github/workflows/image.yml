@@ -29,6 +29,7 @@ jobs:
       - run: node test/crash.mjs
       - run: node test/sync.mjs
       - run: node test/notify.mjs
+      - run: node test/subscriptions.mjs
       - run: node test/verify.mjs
 
       - uses: docker/setup-qemu-action@v4

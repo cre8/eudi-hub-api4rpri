@@ -1,0 +1,4 @@
+# Subscriptions of webhook and e-mail notifications. Holds e-mail addresses, so it is a volume of
+# its own that the nightly backup leaves out. Losing it means that people have to subscribe again.
+[Volume]
+VolumeName=eudi-hub-api4rpri-notify

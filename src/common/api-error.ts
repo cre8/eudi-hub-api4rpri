@@ -35,10 +35,16 @@ const ERROR_CODES: Record<number, string> = {
   406: 'not_acceptable',
   409: 'state_not_available',
   410: 'cursor_gone',
+  413: 'too_large',
+  415: 'unsupported_media_type',
+  422: 'not_verified',
   429: 'too_many_requests',
   500: 'internal_error',
   503: 'not_ready',
 };
+
+const isClientError = (e: unknown): e is { status: number; message: string } =>
+  e instanceof Error && (e as { expose?: boolean }).expose === true && Number((e as { status?: number }).status) >= 400 && Number((e as { status?: number }).status) < 500;
 
 @Catch()
 export class ApiExceptionFilter implements ExceptionFilter {
@@ -63,6 +69,10 @@ export class ApiExceptionFilter implements ExceptionFilter {
       message = exception.message;
     } else if (exception instanceof HttpException) {
       status = exception.getStatus();
+      message = exception.message;
+    } else if (isClientError(exception)) {
+      // The body parser: malformed or too large
+      status = exception.status;
       message = exception.message;
     } else {
       this.log.error(exception instanceof Error ? exception.stack : String(exception));

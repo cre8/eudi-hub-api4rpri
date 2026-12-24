@@ -2,10 +2,10 @@
 // and of the Atom feed over HTTP.
 //   node test/notify.mjs
 import * as fs from 'node:fs';
-import * as http from 'node:http';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { createRequire } from 'node:module';
+import { MDL, PID, PID_MDOC, cert, mdoc, sd, startHub, use, wrp } from './fake-hub.mjs';
 
 const require = createRequire(import.meta.url);
 require('reflect-metadata');
@@ -21,48 +21,12 @@ function check(name, ok, info = '') {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${info && !ok ? ` (${info})` : ''}`);
 }
 
-// ---- fake hub
-const PID = 'urn:eudi:pid:de:1';
-const PID_MDOC = 'eu.europa.ec.eudi.pid.1';
-const MDL = 'org.iso.18013.5.1.mDL';
-const sd = (types, claims = ['given_name']) => ({ format: 'dc+sd-jwt', meta: { vctValues: [types].flat() }, claims: claims.map((c) => ({ path: [c] })) });
-const mdoc = (doctype) => ({ format: 'mso_mdoc', meta: { doctypeValue: doctype }, claims: [{ path: [doctype, 'family_name'] }] });
-const use = (id, creds, extra = {}) => ({
-  intendedUseId: id, status: 'valid', purpose: [{ lang: 'en', value: `Purpose <${id}>` }], privacyPolicy: null,
-  createdAt: '2026-01-01T00:00:00.000Z', revocationDate: null, requestedCredentials: creds, ...extra,
-});
-const b64 = (v) => Buffer.from(JSON.stringify(v)).toString('base64url');
-/** Registration certificate; its claims have the names of EN 319 475. */
-const cert = (i, useId, creds, extra = {}, n = 0) => ({
-  certificateType: 'registration_certificate', status: 'valid', validFrom: '', validUntil: '',
-  certificate: {
-    mediaType: 'application/jwt',
-    encoded: `${b64({ alg: 'ES256' })}.${b64({
-      sub: `DP:DE-du-${i}`, iat: 1767225600 + n, exp: 4102444800, jti: `rc-${i}-${useId}-${n}`, intended_use_id: useId, purpose: [{ lang: 'en', value: 'Certified' }],
-      credentials: creds.map((c) => ({ format: c.format, meta: c.meta.vctValues ? { vct_values: c.meta.vctValues } : { doctype_value: c.meta.doctypeValue }, claim: c.claims })),
-    })}.c2ln`,
-  },
-  ...extra,
-});
-const wrp = (i, intendedUses = [], certificates = [], extra = {}) => ({
-  id: `id-${i}`, displayName: `WRP & ${i}`, legalNames: [`WRP ${i} GmbH`], country: 'DE',
-  identifiers: [
-    { typeUri: 'http://data.eudi-hub.de/eudi/id/DatenuebermittlerPseudonymId', value: `du-${i}` },
-    { typeUri: 'http://data.eudi-hub.de/eudi/id/Handelsregisternummer', value: `Amtsgericht Köln-HRB-${i}` },
-  ],
-  infoUris: [], contact: { supportUris: [`https://wrp${i}.example/`], emails: [], phones: [] }, serviceDescriptions: [], entitlements: [],
-  isPublicSectorBody: false, supervisoryAuthority: null, status: 'active', providedAttestations: [], intendedUses, certificates, ...extra,
-});
-const hub = { wrps: [], n: 0 };
-const server = http.createServer((req, res) => {
-  res.setHeader('content-type', 'application/json');
-  res.end(JSON.stringify({ snapshot: { syncedAt: new Date(1767225600000 + hub.n * 7200_000).toISOString() }, data: hub.wrps, pagination: { offset: 0, limit: 100, total: hub.wrps.length } }));
-});
-await new Promise((r) => server.listen(0, '127.0.0.1', r));
-
+const hub = await startHub();
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'api4rpri-notify-'));
-Object.assign(process.env, { DATA_DIR: dir, HUB_BASE_URL: `http://127.0.0.1:${server.address().port}`, PUBLIC_BASE_URL: 'http://mirror.test', SOURCE_CA_URLS: '', SYNC_DISABLED: 'true' });
+process.env.SYNC_DISABLED = 'true';
+const cfg = require('../dist/config.js').loadConfig({ DATA_DIR: dir, HUB_BASE_URL: hub.url, PUBLIC_BASE_URL: 'http://mirror.test', SOURCE_CA_URLS: '' });
 const { AppModule } = require('../dist/app.module.js');
+const { configureApp } = require('../dist/bootstrap.js');
 const { SyncService } = require('../dist/sync/sync.service.js');
 const { EventLogService } = require('../dist/log/event-log.service.js');
 const { AttestationRequestsService } = require('../dist/notify/attestation-requests.service.js');
@@ -70,7 +34,8 @@ const { AttestationRequestsService } = require('../dist/notify/attestation-reque
 let app, sync, requests, log, base;
 async function start() {
   await app?.close();
-  app = await NestFactory.create(AppModule);
+  app = await NestFactory.create(AppModule.register(cfg));
+  configureApp(app, cfg);
   await app.listen(0, '127.0.0.1');
   base = await app.getUrl();
   [sync, requests, log] = [SyncService, AttestationRequestsService, EventLogService].map((s) => app.get(s));
@@ -79,8 +44,7 @@ async function start() {
 const state = new Map();
 async function publish(...wrps) {
   for (const w of wrps) state.set(w.id, w);
-  hub.wrps = [...state.values()];
-  hub.n++;
+  hub.publish([...state.values()]);
   const before = requests.all().length;
   await new Promise((r) => setTimeout(r, 2)); // another publication time
   await sync.syncNow();
@@ -155,8 +119,10 @@ for (const [name, q] of [['unknown', '?credentialmeta=x'], ['empty', '?credentia
   check(`${name} parameter is refused`, bad.status === 400 && JSON.parse(bad.text).error === 'invalid_request', bad.text);
 }
 
+check('without NOTIFICATIONS_ENABLED the service is read-only', (await fetch(`${base}/x/subscriptions`, { method: 'POST' })).status === 405 && (await fetch(`${base}/x/subscriptions`)).status === 404);
+
 await app.close();
-server.close();
+hub.server.close();
 fs.rmSync(dir, { recursive: true });
 console.log(`${passed}/${passed + failed} notify checks passed`);
 process.exit(failed ? 1 : 0);

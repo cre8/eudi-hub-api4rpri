@@ -1,8 +1,8 @@
-import { BadRequestException, ValidationPipe } from '@nestjs/common';
+import { BadRequestException, ValidationError, ValidationPipe } from '@nestjs/common';
 import { Transform } from 'class-transformer';
 import { ArrayMaxSize, ArrayMinSize, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 import { asArray } from '../common/util';
-import { AttestationRequest } from './attestation-requests.service';
+import { CurrentRequest } from './attestation-requests.service';
 
 export const MAX_TYPES = 20;
 
@@ -32,6 +32,8 @@ export class AttestationFilter {
   credentialFormat?: string;
 }
 
+const messages = (e: ValidationError): string[] => [...Object.values(e.constraints ?? {}), ...(e.children ?? []).flatMap(messages)];
+
 /**
  * Unknown parameters are refused: a filter with a typing error in its name
  * would otherwise match everything.
@@ -41,10 +43,10 @@ export const filterPipe = new ValidationPipe({
   whitelist: true,
   forbidNonWhitelisted: true,
   stopAtFirstError: true,
-  exceptionFactory: (errors) => new BadRequestException(errors.flatMap((e) => Object.values(e.constraints ?? {})).join('; ')),
+  exceptionFactory: (errors) => new BadRequestException(errors.flatMap(messages).join('; ')),
 });
 
-export function matchesFilter(r: AttestationRequest, f: AttestationFilter): boolean {
+export function matchesFilter(r: CurrentRequest, f: AttestationFilter): boolean {
   return (
     (f.identifier === undefined || r.identifiers.includes(f.identifier)) &&
     (f.credentialMeta === undefined || f.credentialMeta.includes(r.type)) &&

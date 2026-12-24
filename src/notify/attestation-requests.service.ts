@@ -5,6 +5,7 @@ import { decodeJwsPayload, uniq } from '../common/util';
 import { ParsedCertificate, parseArtifact } from '../hub/mapping';
 import { EventLogService } from '../log/event-log.service';
 import { credentialsOf, purposeOf } from '../register/derive';
+import { RegisterService } from '../register/register.service';
 import { SyncService } from '../sync/sync.service';
 
 /** An intended use that requests the attestation. */
@@ -38,6 +39,9 @@ export interface AttestationRequest {
   sequenceNumber: string;
   publishedAt: string;
 }
+
+/** What a filter is matched against. */
+export type CurrentRequest = Pick<AttestationRequest, 'wrpId' | 'identifiers' | 'format' | 'type'>;
 
 interface Wrp {
   record: RegistrationRecordPayload;
@@ -74,16 +78,44 @@ export class AttestationRequestsService {
   private head = 0;
   private readonly wrps = new Map<string, Wrp>();
   private readonly found: AttestationRequest[] = [];
+  private currentCache?: { key: string; requests: CurrentRequest[] };
 
   constructor(
     private readonly log: EventLogService,
     private readonly sync: SyncService,
+    private readonly register: RegisterService,
   ) {}
 
   /** All requests up to the head of the log, oldest first. */
   all(): readonly AttestationRequest[] {
     while (this.head < this.log.head) this.readBatch();
     return this.found;
+  }
+
+  /** What every relying party requests now, by its registration certificates or the source's own list. */
+  current(): CurrentRequest[] {
+    const { n, evaluatedAt } = this.register.latest();
+    const key = `${n}|${evaluatedAt}`;
+    if (this.currentCache?.key !== key) {
+      const out: CurrentRequest[] = [];
+      for (const w of this.register.get(n, evaluatedAt).wrps) {
+        if (w.status !== 'active') continue;
+        const identifiers = uniq([w.wrpId, ...w.identifier.flatMap((i) => [i.semanticIdentifier, i.identifier])]);
+        const seen = new Set<string>();
+        for (const c of [
+          ...w.intendedUses.filter((u) => u.status === 'active').flatMap((u) => u.credentials),
+          ...(w.x_source?.intendedUses ?? []).filter((u) => !u.revocationDate || u.revocationDate > evaluatedAt).flatMap((u) => credentialsOf(u.requestedCredentials)),
+        ]) {
+          for (const type of typesOf(c)) {
+            if (seen.has(keyOf(c.format, type))) continue;
+            seen.add(keyOf(c.format, type));
+            out.push({ wrpId: w.wrpId, identifiers, format: c.format, type });
+          }
+        }
+      }
+      this.currentCache = { key, requests: out };
+    }
+    return this.currentCache.requests;
   }
 
   /** Reads the events of one sync. They have the same publication time and become visible together. */

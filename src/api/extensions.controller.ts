@@ -1,4 +1,5 @@
 import { BeforeApplicationShutdown, Controller, Get, Inject, Param, Req, Res } from '@nestjs/common';
+import { OnEvent } from '@nestjs/event-emitter';
 import type { Request, Response } from 'express';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -8,7 +9,7 @@ import { renderAtom } from '../common/atom';
 import { Certificate, LogEvent, WalletRelyingParty } from '../common/types';
 import { sha256Hex } from '../common/util';
 import { SourceTrustService } from '../hub/source-trust.service';
-import { EventLogService } from '../log/event-log.service';
+import { EventLogService, LOG_APPENDED } from '../log/event-log.service';
 import { RegisterService, ResolvedState } from '../register/register.service';
 import { Query } from './query';
 import { ResponderService } from './responder.service';
@@ -43,9 +44,7 @@ export class ExtensionsController implements BeforeApplicationShutdown {
     private readonly reg: RegisterService,
     private readonly trust: SourceTrustService,
     private readonly out: ResponderService,
-  ) {
-    this.log.onAppend(() => this.push());
-  }
+  ) {}
 
   beforeApplicationShutdown(): void {
     for (const res of this.streams) res.end();
@@ -182,7 +181,8 @@ export class ExtensionsController implements BeforeApplicationShutdown {
     res.sent = this.log.head;
   }
 
-  private push(): void {
+  @OnEvent(LOG_APPENDED)
+  push(): void {
     for (const res of this.streams) this.flush(res);
   }
 

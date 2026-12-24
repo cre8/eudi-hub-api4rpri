@@ -59,6 +59,13 @@
   th, td { text-align: left; padding: 7px 10px 7px 0; border-top: 1px solid var(--line); vertical-align: top; }
   th { color: var(--muted); font-weight: 500; border-top: 0; white-space: nowrap; }
   .error { color: var(--bad); }
+  form.stack { display: grid; gap: 14px; max-width: 640px; }
+  form.stack label.field { display: grid; gap: 4px; }
+  form.stack fieldset { border: 1px solid var(--line); border-radius: 6px; margin: 0; padding: 8px 12px; min-width: 0; }
+  form.stack .options { max-height: 260px; overflow-y: auto; }
+  form.stack .options label, form.stack .radio label { display: flex; gap: 8px; align-items: baseline; padding: 3px 0; }
+  form.stack [hidden], form.stack .error:empty { display: none !important; }
+  pre.token { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); padding: 10px; border-radius: 6px; }
   ul.plain { margin: 0; padding-left: 18px; }
 </style>
 </head>
@@ -87,6 +94,15 @@ const api = async (path) => {
   if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => ({}))).message || `HTTP ${r.status}`), { status: r.status });
   return r.json();
 };
+const send = async (path, { body, token } = {}) => {
+  const r = await fetch(path, { method: 'POST', headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: 'Bearer ' + token } : {}) }, body: body && JSON.stringify(body) });
+  const data = r.status === 204 ? null : await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error((data && data.message) || `HTTP ${r.status}`), { status: r.status });
+  return data;
+};
+/** Whether and how one can subscribe; null if it is switched off. */
+const offer = api('.well-known/registrar-api').then((d) => (d.x_extensions && d.x_extensions.subscriptions_uri ? api('x/subscriptions') : null)).catch(() => null);
+const subscribeLink = (params) => '#/subscribe?' + new URLSearchParams(params);
 /** Link only to http(s) addresses; anything else is shown as text. */
 const ext = (url) => (/^https?:\/\//i.test(url) ? h('a', { href: url, rel: 'noopener noreferrer nofollow' }, url) : String(url));
 const fmt = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? String(iso) : d.toISOString().replace('T', ' ').replace(/(:\d\d)?\.\d+Z$|Z$/, ' UTC').replace(/ 00:00(:00)? UTC$/, ''); };
@@ -139,7 +155,7 @@ function verification(v) {
   b.title = [v.reason, v.issuer && 'Issuer: ' + v.issuer, v.subjectMatchesWrp ? null : 'The certificate names another subject'].filter(Boolean).join('\n');
   return [b, v.subjectMatchesWrp ? null : [' ', badge('failed', 'other subject')]];
 }
-function renderWrp(w, snapshot) {
+function renderWrp(w, snapshot, canSubscribe) {
   const src = w.x_source;
   const uncert = src ? src.intendedUses.filter((u) => !u.certificateBacked) : [];
   const svc = w.services || [];
@@ -147,6 +163,7 @@ function renderWrp(w, snapshot) {
     h('p', null, h('a', { href: '#/' }, '← All wallet-relying parties')),
     h('h1.title', null, nameOf(w)),
     h('p', null, badge(w.status), ' ', h('span.meta.mono', null, w.wrpId)),
+    canSubscribe ? h('p', null, h('a', { href: subscribeLink([['identifier', w.wrpId]]) }, 'Notify me when it requests a new attestation')) : null,
     h('section.card', null, h('h2', null, 'Registration'), h('dl', null,
       row('Legal name', w.legalPerson && lines(w.legalPerson.legalName)),
       row('Trade name', w.tradeName),
@@ -169,7 +186,7 @@ function renderWrp(w, snapshot) {
         h('h3', null, langPick(u.purpose) || u.intendedUseIdentifier, badge(u.status)),
         h('dl', null,
           row('Identifier', h('span.mono', null, u.intendedUseIdentifier)),
-          row('Requested data', lines(u.credentials, (c) => { const types = c.meta.vct_values || [c.meta.doctype_value]; return [h('span.mono', null, types.join(', ')), ` (${c.format})`, c.claims.length ? ': ' + c.claims.map((cl) => cl.normalizedPath).join(', ') : '', ' ', h('a.meta', { href: requestFeed(types.map((t) => ['credentialMeta', t])), title: 'Atom feed: relying parties that newly request this attestation' }, 'feed')]; })),
+          row('Requested data', lines(u.credentials, (c) => { const types = c.meta.vct_values || [c.meta.doctype_value]; return [h('span.mono', null, types.join(', ')), ` (${c.format})`, c.claims.length ? ': ' + c.claims.map((cl) => cl.normalizedPath).join(', ') : '', ' ', h('a.meta', { href: requestFeed(types.map((t) => ['credentialMeta', t])), title: 'Atom feed: relying parties that newly request this attestation' }, 'feed'), canSubscribe && [' ', h('a.meta', { href: subscribeLink(types.map((t) => ['type', t])), title: 'Webhook or e-mail when a relying party newly requests this attestation' }, 'notify me')]]; })),
           row('Privacy policy', lines(u.privacyPolicy, (p) => ext(p.policyURI))),
           row('Created', u.x_source && u.x_source.createdAt ? fmt(u.x_source.createdAt) : null),
           row('First seen here', fmt(u.firstRegisteredAt)),
@@ -208,6 +225,86 @@ async function renderRaw(path) {
     h('section.card', null, h('pre.mono', { style: 'margin:0;white-space:pre-wrap', tabindex: '0' }, JSON.stringify(data, null, 2))));
 }
 
+/* ---------- notifications ---------- */
+const TITLE = 'Notifications – Register of wallet-relying parties';
+const page = (title, ...content) => { document.title = TITLE; main.replaceChildren(h('p', null, h('a', { href: '#/' }, '← All wallet-relying parties')), h('h1.title', null, title), ...content); };
+const filterText = (f) => h('dl', null, row('Relying party', f.identifier), row('Attestation', f.credentialMeta && lines(f.credentialMeta, (t) => h('span.mono', null, t))), row('Format', f.credentialFormat));
+
+async function renderSubscribe(params) {
+  const o = await offer;
+  if (!o) return page('Notifications', h('p', null, 'This service does not offer notifications. There is a ', h('a', { href: 'x/attestation-requests.atom' }, 'feed of new requests'), '.'));
+  const known = (await api('x/attestation-types')).data;
+  const byType = new Map();
+  for (const t of known) byType.set(t.type, { type: t.type, formats: [...((byType.get(t.type) || {}).formats || []), `${t.format}: ${t.wrp_count}`] });
+  const wanted = params.getAll('type');
+  const other = wanted.filter((t) => !byType.has(t));
+  const mail = o.channels.includes('email');
+
+  const identifier = h('input', { type: 'text', name: 'identifier', value: params.get('identifier') || '', maxlength: '500', autocomplete: 'off' });
+  const boxes = [...byType.values()].map((t) => ({ type: t.type, box: h('input', { type: 'checkbox', value: t.type, checked: wanted.includes(t.type) }), formats: t.formats }));
+  const otherType = h('input', { type: 'text', name: 'other', value: other[0] || '', maxlength: '500', autocomplete: 'off', spellcheck: 'false' });
+  const radio = (v, text, on) => h('label', null, h('input', { type: 'radio', name: 'channel', value: v, checked: on }), text);
+  const email = h('input', { type: 'email', name: 'email', autocomplete: 'email', maxlength: '254' });
+  const url = h('input', { type: 'url', name: 'url', placeholder: 'https://', maxlength: '2000', autocomplete: 'off' });
+  const emailField = h('label.field', null, 'E-mail address', email);
+  const urlField = h('label.field', null, 'URL of the webhook', url, h('span.meta', null, 'It first receives a message with a challenge and has to return it. See the ', h('a', { href: 'docs' }, 'API documentation'), '.'));
+  const problem = h('p.error', { role: 'alert' });
+  const button = h('button.primary', { type: 'submit' }, 'Subscribe');
+  const form = h('form.stack', null,
+    h('p', { style: 'margin:0' }, 'You get a message when a relying party requests an attestation that it did not request before. New data usually arrives within a few hours after the hub has it.'),
+    h('label.field', null, 'Relying party (identifier, optional)', identifier, h('span.meta', null, 'The identifier shown on its page, or its trade-register number. It need not be registered yet.')),
+    h('fieldset', null, h('legend', null, 'Attestations (any of these, optional)'),
+      h('div.options', null, boxes.map((b) => h('label', null, b.box, h('span', null, h('span.mono', null, b.type), h('span.meta', null, ` (${b.formats.join(', ')})`))))),
+      h('label.field', { style: 'margin-top:8px' }, 'Another vct or doctype', otherType),
+      h('p.meta', null, 'The numbers are the relying parties that request it today. Values are compared exactly, and some attestations have several names.')),
+    mail ? h('fieldset.radio', null, h('legend', null, 'Send by'), radio('email', 'E-mail', true), radio('webhook', 'Webhook')) : null,
+    emailField, urlField,
+    o.privacy_notice_url ? h('p.meta', null, 'What happens with your data: ', h('a', { href: o.privacy_notice_url, rel: 'noopener' }, 'privacy notice'), '.') : null,
+    problem, h('div', null, button));
+  const channel = () => (mail ? form.elements.channel.value : 'webhook');
+  const show = () => { const m = channel() === 'email'; emailField.hidden = !m; urlField.hidden = m; email.required = m; url.required = !m; email.disabled = !m; url.disabled = m; };
+  form.addEventListener('change', show);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    problem.textContent = '';
+    const types = [...boxes.filter((b) => b.box.checked).map((b) => b.type), ...(otherType.value.trim() ? [otherType.value.trim()] : [])];
+    const id = identifier.value.trim();
+    if (!id && !types.length) { problem.textContent = 'Name a relying party or at least one attestation.'; return; }
+    const filter = { ...(id ? { identifier: id } : {}), ...(types.length ? { credentialMeta: types } : {}) };
+    button.disabled = true;
+    try {
+      const r = await send('x/subscriptions', { body: { channel: channel(), ...(channel() === 'email' ? { email: email.value.trim() } : { url: url.value.trim() }), filter } });
+      const today = h('p', null, r.wrp_count ? `Relying parties that match today: ${r.wrp_count}.` : 'No relying party matches today. If you did not expect that, check for typing errors.');
+      if (r.token) page('Subscribed', filterText(r.filter), today, h('p', null, 'You need these two values to read or delete the subscription. The token is not shown again.'), h('pre.token.mono', null, `id: ${r.id}\ntoken: ${r.token}`));
+      else page('Check your mailbox', h('p', null, 'If the address is not subscribed to this yet, it now receives a mail with a link to confirm. The link works for 48 hours.'), filterText(r.filter), today);
+      window.scrollTo(0, 0);
+    } catch (err) { problem.textContent = err.message; } finally { button.disabled = false; }
+  });
+  page('Notify me', form);
+  show();
+}
+
+/** The links in mails lead here. Only the button acts, because mail scanners open links. */
+function renderMailLink(kind, id, token) {
+  const confirming = kind === 'confirm';
+  const button = h('button.primary', { type: 'button' }, confirming ? 'Confirm the subscription' : 'Unsubscribe');
+  const problem = h('p.error', { role: 'alert' });
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    problem.textContent = '';
+    try {
+      const r = await send(`x/subscriptions/${encodeURIComponent(id)}/${kind}`, { token });
+      history.replaceState(null, '', '#/'); // the token need not stay in the address
+      if (confirming) page('Subscribed', h('p', null, 'You get a mail when this happens:'), filterText(r.filter), h('p', null, 'Every mail has a link to unsubscribe.'));
+      else page('Unsubscribed', h('p', null, 'Your address has been deleted.'));
+    } catch (e) {
+      button.disabled = false;
+      problem.textContent = e.status === 404 ? (confirming ? 'This link is no longer valid. Please subscribe again.' : 'There is no such subscription any more.') : e.message;
+    }
+  });
+  page(confirming ? 'Confirm your subscription' : 'Unsubscribe', h('p', null, confirming ? 'Do you want to receive mails about new attestation requests?' : 'You will no longer receive these mails, and your address is deleted.'), h('p', null, button), problem);
+}
+
 /* ---------- routing ---------- */
 function showError(e) { main.replaceChildren(h('p', null, h('a', { href: '#/' }, '← All wallet-relying parties')), h('p.error', { role: 'alert' }, e.status === 404 ? 'Not found in the register.' : 'Could not load the data: ' + e.message)); }
 async function route() {
@@ -215,13 +312,18 @@ async function route() {
   try {
     const m = /^\/wrp\/(.+)$/.exec(hash);
     const j = /^\/raw\/(.+)$/.exec(hash);
-    if (j) {
+    const l = /^\/(confirm|unsubscribe)\/([^/]+)\/([^/]+)$/.exec(hash);
+    if (l) {
+      renderMailLink(l[1], decodeURIComponent(l[2]), decodeURIComponent(l[3]));
+    } else if (/^\/subscribe(\?|$)/.test(hash)) {
+      await renderSubscribe(new URLSearchParams(hash.split('?')[1] || ''));
+    } else if (j) {
       await renderRaw(decodeURIComponent(j[1]));
       window.scrollTo(0, 0);
     } else if (m) {
       main.replaceChildren(h('p.meta', null, 'Loading …'));
-      const r = await api('wrp/' + m[1]);
-      renderWrp(r.data, r.snapshot);
+      const [r, o] = await Promise.all([api('wrp/' + m[1]), offer]);
+      renderWrp(r.data, r.snapshot, !!o);
       window.scrollTo(0, 0);
     } else {
       const p = new URLSearchParams(hash.split('?')[1] || '');
@@ -233,6 +335,7 @@ async function route() {
   } catch (e) { showError(e); }
 }
 window.addEventListener('hashchange', route);
+offer.then((o) => { if (o) document.querySelector('header.top nav').prepend(h('a', { href: '#/subscribe' }, 'Notify me')); });
 route();
 api('.well-known/registrar-api').then((d) => {
   if (!d.x_mirror) return;

@@ -1,8 +1,10 @@
 import { Controller, Get, Header, Inject, Query } from '@nestjs/common';
 import { renderAtom } from '../common/atom';
+import { cmpUtf8 } from '../common/util';
 import { APP_CONFIG, AppConfig } from '../config';
 import { EventLogService } from '../log/event-log.service';
 import { AttestationFilter, filterPipe, matchesFilter } from './attestation-filter.dto';
+import { feedUrl, wrpPage } from './message';
 import { AttestationRequest, AttestationRequestsService } from './attestation-requests.service';
 
 const FEED_ENTRIES = 50;
@@ -27,17 +29,28 @@ export class AttestationRequestsController {
     private readonly requests: AttestationRequestsService,
   ) {}
 
+  /** The attestation types that are requested now, the most requested first. */
+  @Get('attestation-types')
+  @Header('Cache-Control', 'public, max-age=300')
+  types(): { data: Array<{ format: string; type: string; wrp_count: number }> } {
+    const counts = new Map<string, { format: string; type: string; wrp_count: number }>();
+    for (const r of this.requests.current()) {
+      const key = JSON.stringify([r.format, r.type]);
+      const c = counts.get(key) ?? { format: r.format, type: r.type, wrp_count: 0 };
+      c.wrp_count++;
+      counts.set(key, c);
+    }
+    return { data: [...counts.values()].sort((a, b) => b.wrp_count - a.wrp_count || cmpUtf8(a.type, b.type) || cmpUtf8(a.format, b.format)) };
+  }
+
   /** The latest requests, newest first, for feed readers. */
   @Get('attestation-requests.atom')
   @Header('Content-Type', 'application/atom+xml; charset=utf-8')
   @Header('Cache-Control', 'public, max-age=300')
   feed(@Query(filterPipe) f: AttestationFilter): string {
     const b = this.cfg.publicBaseUrl;
-    const params = new URLSearchParams();
-    if (f.identifier !== undefined) params.append('identifier', f.identifier);
-    for (const t of f.credentialMeta ?? []) params.append('credentialMeta', t);
-    if (f.credentialFormat !== undefined) params.append('credentialFormat', f.credentialFormat);
-    const self = `${b}/x/attestation-requests.atom${params.size ? `?${params}` : ''}`;
+    const self = feedUrl(b, f);
+    const query = self.split('?')[1];
     const scope = [
       f.credentialMeta ? `of ${f.credentialMeta.join(', ')}` : '',
       f.credentialFormat ? `in ${f.credentialFormat}` : '',
@@ -45,7 +58,7 @@ export class AttestationRequestsController {
     ].filter(Boolean);
     return renderAtom({
       title: ['New attestation requests', ...scope].join(' ') + (this.cfg.mirror ? ' (unofficial mirror)' : ''),
-      id: `urn:uuid:${this.log.id.log_id}:attestation-requests${params.size ? `:${params}` : ''}`,
+      id: `urn:uuid:${this.log.id.log_id}:attestation-requests${query ? `:${query}` : ''}`,
       self,
       html: `${b}/ui`,
       author: this.cfg.mirrorOperator ?? this.cfg.registrarId,
@@ -58,7 +71,7 @@ export class AttestationRequestsController {
           title: `${r.name} requests ${r.type}`,
           id: `urn:uuid:${r.id}`,
           updated: r.publishedAt,
-          html: `${b}/ui#/wrp/${encodeURIComponent(r.wrpId)}`,
+          html: wrpPage(b, r.wrpId),
           json: `${b}/certificate-events/${r.eventId}`,
           summary: describe(r),
         })),

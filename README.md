@@ -12,6 +12,7 @@ PORT=3486 PUBLIC_BASE_URL=http://localhost:3486 npm start
 BASE=http://localhost:3486 node test/e2e.mjs   # about 160 checks against a running instance
 node test/sync.mjs                             # sync guards against a fake hub
 node test/notify.mjs                           # new attestation requests: detection and feed
+node test/subscriptions.mjs                    # webhook and e-mail subscriptions
 node test/verify.mjs                           # verification helper against the service's Merkle tree
 ```
 
@@ -25,13 +26,14 @@ The target server runs rootless Podman 5.4 with Quadlet: one folder per project 
 |---|---|
 | `eudi-hub-api4rpri.container` | the service with `ghcr.io/cre8/eudi-hub-api4rpri:latest`, on `root_tr.network`, Traefik labels for `registrar.eudi-wallet.dev`, health check, `Restart=always`, `AutoUpdate=registry` |
 | `eudi-hub-api4rpri.volume` | volume `eudi-hub-api4rpri-data` for `/data` |
+| `eudi-hub-api4rpri-notify.volume` | volume `eudi-hub-api4rpri-notify` for `/notify` (subscriptions, not backed up) |
 | `eudi-hub-api4rpri.env.example` | the application settings (see Configuration) |
 
 On the server, as the user that runs the other containers (no checkout needed):
 
 ```bash
 mkdir -p ~/.config/containers/systemd/eudi-hub-api4rpri && cd ~/.config/containers/systemd/eudi-hub-api4rpri
-for f in eudi-hub-api4rpri.container eudi-hub-api4rpri.volume eudi-hub-api4rpri.env.example; do
+for f in eudi-hub-api4rpri.container eudi-hub-api4rpri.volume eudi-hub-api4rpri-notify.volume eudi-hub-api4rpri.env.example; do
   curl -fsSLO https://raw.githubusercontent.com/cre8/eudi-hub-api4rpri/main/deploy/quadlet/eudi-hub-api4rpri/$f
 done
 mv eudi-hub-api4rpri.env.example eudi-hub-api4rpri.env && chmod 600 eudi-hub-api4rpri.env
@@ -88,6 +90,11 @@ The event log is written so that a crash, a kill or a full disk never leaves it 
 | `SOURCE_CA_URLS` | the hub's `root.pem`, `access-certificates.pem` and `registration-certificates.pem` under `https://eudi-hub.gov.de/trust/` | Comma-separated URLs of the CA certificates of the source (PEM or DER), read at every sync and kept in `DATA_DIR/source-ca.pem`. Empty: none are read |
 | `SOURCE_CA_PATH` | – | PEM bundle with further CA certificates of the source |
 | `SIGNING_KEY_PATH`, `SIGNING_CHAIN_PATH`, `TRUST_ANCHOR_PATH` | – | PEM files of a real signing key; otherwise a local trust anchor and signing certificate are generated in `DATA_DIR/keys` |
+| `NOTIFICATIONS_ENABLED` | `false` | `true` turns on webhook and e-mail subscriptions (see Notifications) |
+| `NOTIFY_DATA_DIR` | `./notify` (image: `/notify`) | Subscriptions and the key of their tokens. Must not be in `DATA_DIR` |
+| `SMTP_URL`, `MAIL_FROM` | – | Mail relay (`smtp://user:password@host:587` with STARTTLS, or `smtps://…:465`) and sender. Without them only webhooks are offered |
+| `PRIVACY_NOTICE_URL` | – | Linked where people subscribe and in every mail. Required with `SMTP_URL` |
+| `MAX_SUBSCRIPTIONS` | `1000` | Total limit, including unconfirmed ones |
 
 ## How it works
 
@@ -149,7 +156,7 @@ How the hub data gets there:
 - **`x_source` is part of the registration record**, so it is in the log and every earlier state has it. A change of the hub's intended uses is therefore a new record. The first sync after an upgrade from a version without `x_source` writes one new record per WRP.
 - **`earliestKnownAt`** is the earliest time the hub data carries for the WRP: creation of an intended use or provided attestation, or the start of validity of a certificate. The hub publishes no registration date, so this is an upper bound: the WRP was registered no later. `firstRegisteredAt` stays the time this service first saw it.
 - **`x_verification` covers signatures only**: that an access certificate was issued by one of the hub's CAs, and that a registration certificate was signed with a certificate one of them issued. Period of validity and revocation are in `status`. CA certificates are only ever added, so a result can change from `issuer_unknown` to `verified` and never back. The CA certificates are read from the hub's website over TLS; this is the same trust as reading the register data from the hub.
-- **There are no webhooks.** The API is read-only (API-5.1.1-05), and a webhook needs a way to register one. Webhooks and e-mail are planned, see [docs/proposals/notifications.md](docs/proposals/notifications.md).
+- **The API is read-only** (API-5.1.1-05). The one exception is `/x/subscriptions`, and only when notifications are turned on.
 
 ### New attestation requests
 
@@ -159,6 +166,35 @@ How the hub data gets there:
 - What was in the register at the first sync is not new, nor is what a sync adds only because the mapping changed. `sync.json` keeps the sequence numbers of such syncs (`remaps`).
 - Values are compared exactly. The PID, for example, is requested under several types: `urn:eudi:pid:de:1`, `eu.europa.ec.eudi.pid.1` and others.
 - An unknown parameter is an error, because a filter with a typing error in its name would match everything.
+
+### Notifications
+
+With `NOTIFICATIONS_ENABLED=true`, people and systems can subscribe to new attestation requests, by webhook or by e-mail. The filter is the one of the feed. Design and decisions: [docs/proposals/notifications.md](docs/proposals/notifications.md).
+
+People use "Notify me" in `/ui`. For a webhook:
+
+```bash
+curl https://registrar.eudi-wallet.dev/x/subscriptions -H 'Content-Type: application/json' \
+  -d '{"channel":"webhook","url":"https://example.com/hook","filter":{"credentialMeta":["urn:eudi:pid:de:1"]}}'
+```
+
+| Request | Purpose |
+|---|---|
+| `GET /x/subscriptions` | channels that are offered |
+| `POST /x/subscriptions` | subscribe |
+| `GET`, `DELETE /x/subscriptions/{id}` | read or delete a webhook, with `Authorization: Bearer <token>` |
+| `POST /x/subscriptions/{id}/confirm`, `…/unsubscribe` | used by the links in mails |
+| `GET /x/attestation-types` | the types requested today, with the number of WRPs (always on) |
+
+- **Webhook:** the URL first receives a message of type `verification` and has to return its `challenge`, as plain text or as `{"challenge": "…"}`. The answer to the subscriber has the token, once. Only `https` on port 443 and public addresses are accepted, and redirects are not followed.
+- **E-mail:** double opt-in. An unconfirmed address is deleted after 48 hours, and unsubscribing deletes it at once.
+- **Delivery** is at least once: drop duplicates by the `id` of a match. A failed delivery is repeated after 1, 5 and 30 minutes, then after 2, 6 and every 12 hours. After 7 days the subscription is paused, and 30 days later deleted.
+- **Signature:** `X-Api4rpri-Signature` is a detached JWS (RFC 7515, appendix F) over the exact body. Insert the base64url of the body between the two dots and check it like a signed statement. Also check that `url` in the body is your own.
+- **Limits:** 10 new subscriptions per client address and hour, 3 confirmation mails per address and day, 20 new webhooks per host and hour. The client address comes from `X-Forwarded-For` of a proxy on a private network. If Traefik does not see the real address (possible with rootless Podman), all clients share these limits.
+- **Bounces** that arrive later are not detected.
+- `/status` shows how many subscriptions are active, pending, paused and failing.
+
+To turn it on, the server needs the units `eudi-hub-api4rpri-notify.volume` and the changed `.container`; without that volume the subscriptions are lost at the next update of the image. For e-mail, SPF, DKIM and DMARC have to be set up for the domain in `MAIL_FROM`, and the operator has to provide the privacy notice.
 
 ### Verification helper
 

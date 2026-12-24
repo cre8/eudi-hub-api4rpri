@@ -1,6 +1,6 @@
 # Proposal: webhook and e-mail notifications
 
-Status: accepted 2026-12-24, with the suggested answers to the [decisions](#decisions). Step 1 (detection and feed) is implemented; steps 2 and 3 are not.
+Status: accepted 2026-12-24, with the suggested answers to the [decisions](#decisions). All three steps are implemented. Where this text and the code differ, the README describes the code.
 
 ## Summary
 
@@ -70,7 +70,7 @@ Data of 2026-12-24: 55 relying parties, 89 intended uses, 355 events in the log.
 | `DELETE /x/subscriptions/{id}` | unsubscribe |
 | `POST /x/subscriptions/{id}/unsubscribe` | one-click unsubscribe for mail programs (RFC 8058) |
 
-Everything except creating needs the token of the subscription.
+Everything except creating needs a token. There are separate tokens for confirming, unsubscribing and managing a webhook.
 
 ```http
 POST /x/subscriptions
@@ -165,7 +165,8 @@ hub → sync → event log (committed) → detect → match filters → webhook 
 | Risk | Measure |
 |---|---|
 | A webhook URL points into the server's own network. The container shares the network `root_tr` with other services | Only `https` on port 443, no redirects. Private, loopback, link-local and similar addresses are refused, checked on the address actually connected to, at every delivery |
-| The form is used to flood someone with mail or requests | At most 3 confirmation mails per address and day, a limit per target host, a total limit on subscriptions, and a per-IP limit in Traefik for `/x/subscriptions` |
+| The form is used to flood someone with mail or requests | At most 3 confirmation mails per address and day, a limit per target host, a total limit on subscriptions, and a limit per client address in the service |
+| The form is used to send text of one's own to others | The confirmation mail repeats the filter only if its values are in the register |
 | Someone manages a subscription that is not theirs | Tokens are derived from the subscription and a server secret, compared in constant time, and never written to the log output |
 | Another website subscribes its visitors | CORS stays limited to `GET`/`HEAD`, and creating requires `application/json` |
 | The register data contains HTML or line breaks that end up in a mail | Names and purposes are escaped, and line breaks are removed from subjects |
@@ -182,11 +183,11 @@ hub → sync → event log (committed) → detect → match filters → webhook 
 | Part | Change |
 |---|---|
 | `src/notify/` (new) | detection, subscription store (JSON, replaced atomically like the other state files), webhook sender, mail sender, delivery |
-| `src/main.ts` | the read-only rule gets one exception for `/x/subscriptions`, active only if the feature is on |
+| `src/bootstrap.ts` | the read-only rule gets one exception for `/x/subscriptions`, active only if the feature is on |
 | `src/sync/sync.service.ts` | marks syncs that must not notify |
 | `src/api/` | new controller, `x_extensions`, OpenAPI description, counts in `/status` |
 | `assets/ui.html` | buttons, form, pages for confirming and unsubscribing |
-| `deploy/`, `Dockerfile`, compose | second volume, new settings, rate limit |
+| `deploy/`, `Dockerfile`, compose | second volume, new settings |
 | `README.md` | replaces "There are no webhooks" |
 | Dependencies | Official NestJS packages where they fit, see below |
 
@@ -197,8 +198,8 @@ Packages:
 | `class-validator`, `class-transformer` | Nest's `ValidationPipe`: one filter class for the feed and for subscriptions | 1 |
 | `@nestjs/event-emitter` | tells the delivery about new events, in place of the listeners in `EventLogService` | 2 |
 | `@nestjs/schedule` | retries, deleting unconfirmed and paused subscriptions | 2 |
-| `@nestjs/throttler` | limits in the service, in addition to Traefik | 2 |
-| `nodemailer` (MIT-0, no dependencies of its own) | SMTP; NestJS has no official mail package | 3 |
+| `@nestjs/throttler` | limits per client address | 2 |
+| `@nestjs/mail` (no dependencies of its own) | SMTP, escaped HTML mails, in-memory transport for tests | 3 |
 
 Webhooks are sent with Node's `https` and not with `@nestjs/axios`, because the address has to be checked on the connection itself.
 
@@ -217,12 +218,12 @@ New settings:
 Each step can be merged and used on its own.
 
 1. **Detection and a filtered feed (done).** `GET /x/attestation-requests.atom?identifier=…&credentialMeta=…` lists the matches. This already serves anyone with a feed reader, stores no personal data, and shows on real data whether the rule for "new" is right.
-2. **Webhooks**, including the subscription API and the address checks.
-3. **E-mail**, including confirmation, unsubscribing and the pages in `/ui`.
+2. **Webhooks (done)**, including the subscription API and the address checks.
+3. **E-mail (done)**, including confirmation, unsubscribing and the pages in `/ui`.
 
 ### Tests
 
-`test/notify.mjs`, run in CI like the others, with a fake hub, a fake receiver and a fake SMTP server:
+`test/notify.mjs` and `test/subscriptions.mjs`, run in CI like the others, with a fake hub, a fake receiver and a fake SMTP server:
 
 - no notification for renewals, the first sync or a mapping change
 - one notification for a new type, a new relying party, and a party awaited by its trade-register number
@@ -250,5 +251,5 @@ Each step can be merged and used on its own.
 1. **Uses without a certificate:** the hub's own list also triggers a notification, marked with `certificate_backed: false`.
 2. **Same process**, off by default.
 3. **More claims of a known type** are not reported in the first version.
-4. **Mail relay and sender address: still open.** Provider and domain are needed for step 3 only. SPF, DKIM and DMARC have to be set up for the domain.
+4. **Mail relay and sender address: still open.** The code works with any SMTP server; provider and domain are settings. SPF, DKIM and DMARC have to be set up for the domain.
 5. **Backup:** subscriptions are not backed up. If the server is lost, people subscribe again.
