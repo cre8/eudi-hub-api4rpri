@@ -5,6 +5,9 @@ Unofficial mirror: NestJS middleware that reads the [EUDI Hub Transparency API](
 following ETSI EN 319 486 draft V0.0.3 (ESI(26)000880, 2026-11-23) and its
 OpenAPI document `api4rpri.yaml` 0.0.6 (`assets/api4rpri.yaml`).
 
+The [EUDI Hub Monitor](monitor/README.md), a site on top of it, is in `monitor/`. It is an app of its own, with its own
+dependencies and deployment, and not part of the image.
+
 ```bash
 npm install
 npm run build
@@ -224,7 +227,7 @@ Without `--trust-anchor <file>` the trust anchor is read from the server itself,
 
 ## Analysis
 
-The resources below say what the register contains in aggregate. The [EUDI Hub Monitor](https://github.com/cre8/eudi-hub-monitor) is built on them. `src/analysis/contract.ts` has the shape of every answer, and the instance OpenAPI document describes them (tag "Analysis").
+The resources below say what the register contains in aggregate. The [EUDI Hub Monitor](monitor/README.md) is built on them. `src/analysis/contract.ts` has the shape of every answer, and the instance OpenAPI document describes them (tag "Analysis").
 
 | Resource | Content |
 |---|---|
@@ -266,7 +269,7 @@ Plain field names (`LABELS`) and the parts of whole entries (`CLAIM_PARENTS`) ar
 
 Purpose categories (`src/analysis/categories.ts`) come from keywords in the German and English purpose texts. They sort; they do not judge. The data quality rules are in `src/analysis/quality.ts`.
 
-Raise `ANALYSIS_RULES_VERSION` in `src/analysis/analysis.service.ts` with every such change, and `API_VERSION` there with a change of `contract.ts` that breaks a reader. The monitor has a copy of `contract.ts`; keep both identical.
+Raise `ANALYSIS_RULES_VERSION` in `src/analysis/analysis.service.ts` with every such change, and `API_VERSION` there with a change of `contract.ts` that breaks a reader. The monitor in `monitor/` takes its types from `contract.ts`, so CI checks both together.
 
 `node test/analysis.mjs` (also run in CI) checks the rules, the history over several hub snapshots, limits, paging and caching against a fake hub, and the answers against the OpenAPI document.
 

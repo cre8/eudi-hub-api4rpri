@@ -10,15 +10,15 @@ Not an official EUDI Hub service. The API lists the live register only, never th
 ## How it works
 
 ```
-EUDI Hub  →  mirror (eudi-hub-api4rpri)  →  Worker /api/*  →  pages in the browser
+EUDI Hub  →  mirror (this repository)    →  Worker /api/*  →  pages in the browser
              reads the register, keeps       caches            ask for what they show
              its history, does the analysis
 ```
 
 | Part | Where | What it does |
 | --- | --- | --- |
-| Mirror | [eudi-hub-api4rpri](https://github.com/cre8/eudi-hub-api4rpri), <https://registrar.eudi-wallet.dev> | Reads the register, records every change and offers search and statistics as JSON under `/x`. |
-| Contract | `src/lib/contract.ts` | The shapes of those answers. The same file is `src/analysis/contract.ts` in the mirror; change both together. |
+| Mirror | [the rest of this repository](../README.md), <https://registrar.eudi-wallet.dev> | Reads the register, records every change and offers search and statistics as JSON under `/x`. |
+| Contract | [`../src/analysis/contract.ts`](../src/analysis/contract.ts) | The shapes of those answers. `src/lib/contract.ts` takes them from there. |
 | Worker | `worker/index.ts` | Answers `/api/<path>` from the mirror's `/x/<path>`, with a cache. |
 | API client | `src/lib/api.ts` | One typed method per resource; keeps answers for a minute, so that a language switch or the back button needs no request. |
 | Vocabulary | `src/lib/vocabulary.ts` | Names for the ids in the answers, in English and German, from `/x/vocabulary`. |
@@ -44,15 +44,17 @@ each data centre has its own, and on `workers.dev` and in previews it does nothi
 ### Where the rules are
 
 What belongs to one credential, which field names mean the same, plain field names, purpose categories and the
-data quality checks are rules of the mirror (`src/analysis` there). The data quality page shows them, so readers
+data quality checks are rules of the mirror ([`../src/analysis`](../src/analysis)). The data quality page shows them, so readers
 can check what was merged. Nothing has to change here when they do.
 
 ### Old snapshots
 
-`data/snapshots` holds the register as this repository crawled it itself from 2026-12-20 to 2026-12-24. It is an archive:
+`data/snapshots` holds the register as the monitor crawled it itself from 2026-12-20 to 2026-12-24. It is an archive:
 nothing reads it any more. The history now comes from the mirror's event log.
 
 ## Run it
+
+In this folder (`monitor/`):
 
 ```bash
 npm install
@@ -72,13 +74,13 @@ The site runs at <https://monitor.eudi-wallet.dev> as a Cloudflare Worker with s
 `public/_headers` sets the security headers of the files; caching them is left to Cloudflare's default, so
 browsers revalidate.
 
-`.github/workflows/deploy.yml` tests, builds and deploys on every push to `main`, or by hand. New data needs no deploy.
+`.github/workflows/monitor.yml` tests and builds pull requests, and deploys on every push to `main` that changes this folder or the contract, or by hand. New data needs no deploy.
 
-**The mirror goes first.** When the contract changes, deploy eudi-hub-api4rpri, then this site. A change that breaks readers
+**The mirror goes first.** The image and this site are deployed separately, also when one change has both. When the contract changes, update the mirror on the server first, then run the workflow again if it stopped. A change that breaks readers
 raises `apiVersion` in the mirror and `API_VERSION` in `src/lib/api-common.ts`. The workflow asks the mirror for `/x/vocabulary` and stops
 when it does not answer with the version the site needs. A page that gets another version says that the register could not be loaded.
 
-The workflow needs two repository secrets:
+The workflow uses the environment `production` and needs two secrets:
 
 | Secret | Value |
 | --- | --- |

@@ -11,7 +11,7 @@
     "run_worker_first": ["/api/*"]
   },
   "vars": {
-    // github.com/cre8/eudi-hub-api4rpri; the Worker reads its resources under /x.
+    // The mirror in the root of this repository; the Worker reads its resources under /x.
     "MIRROR_URL": "https://registrar.eudi-wallet.dev"
   },
   // The Worker's cache does nothing on workers.dev and in previews.
