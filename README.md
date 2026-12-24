@@ -14,6 +14,7 @@ node test/sync.mjs                             # sync guards against a fake hub
 node test/notify.mjs                           # new attestation requests: detection and feed
 node test/subscriptions.mjs                    # webhook and e-mail subscriptions
 node test/verify.mjs                           # verification helper against the service's Merkle tree
+node test/analysis.mjs                         # analysis resources against a fake hub (needs no running instance)
 ```
 
 ## Deployment (rootless Podman + Quadlet, behind Traefik)
@@ -86,10 +87,11 @@ The event log is written so that a crash, a kill or a full disk never leaves it 
 | `OPERATED_FOR_REGISTRAR` | `false` | `true` only when the service is run by the registrar or on its behalf: removes the mirror notice (see Mirror notice) and makes `DE-EUDI-HUB` the default `REGISTRAR_ID` |
 | `CANCEL_AFTER_SNAPSHOTS` | `3` | A WRP is recorded as cancelled after it was absent from this many hub snapshots in a row, and for `CANCEL_AFTER_HOURS` |
 | `CANCEL_AFTER_HOURS` | `48` | The least time a WRP must be absent before it is recorded as cancelled. `0`: only the snapshots count |
-| `MAX_MISSING_PERCENT` | `10` | A hub snapshot is refused when more than this share of the registered WRPs (but at least one) is absent from it |
+| `MAX_MISSING_PERCENT` | `10` | A hub snapshot is refused when more than this share of the registered WRPs (but at least one) is newly absent from it |
 | `DEFAULT_SERVICE_IDENTIFIER` | `default` | `serviceIdentifier` of the one service built per WRP |
 | `SOURCE_CA_URLS` | the hub's `root.pem`, `access-certificates.pem` and `registration-certificates.pem` under `https://eudi-hub.gov.de/trust/` | Comma-separated URLs of the CA certificates of the source (PEM or DER), read at every sync and kept in `DATA_DIR/source-ca.pem`. Empty: none are read |
 | `SOURCE_CA_PATH` | – | PEM bundle with further CA certificates of the source |
+| `EARLIER_CHANGES_PATH` | `assets/earlier-changes.json` for the default `HUB_BASE_URL`, otherwise empty | JSON file with changes of the register seen before the event log began, added to `/x/changes` (see Analysis). Empty: none. The service does not start when the file is missing |
 | `SIGNING_KEY_PATH`, `SIGNING_CHAIN_PATH`, `TRUST_ANCHOR_PATH` | – | PEM files of a real signing key; otherwise a local trust anchor and signing certificate are generated in `DATA_DIR/keys` |
 | `NOTIFICATIONS_ENABLED` | `false` | `true` turns on webhook and e-mail subscriptions (see Notifications) |
 | `NOTIFY_DATA_DIR` | `./notify` (image: `/notify`) | Subscriptions and the key of their tokens. Must not be in `DATA_DIR` |
@@ -119,8 +121,9 @@ Records come before issuances, and issuances before revocations (PRO-5.6.2-02/03
 An event can never be removed from the log, so a bad answer of the hub must not become one. A snapshot is applied as a whole or not at all:
 
 - **Incomplete answers are refused.** The list must have as many WRPs as its own `pagination.total`, and every page must be of the same snapshot.
-- **Mass disappearance is refused.** When more than `MAX_MISSING_PERCENT` of the WRPs with a registration that is not cancelled are absent (an empty list, for example), the sync fails and no event is written. `/status` shows the reason in `sync.lastError`, and the next poll tries again. If that many WRPs really left the register, raise `MAX_MISSING_PERCENT` until the snapshot is applied.
+- **Mass disappearance is refused.** When more than `MAX_MISSING_PERCENT` of the WRPs with a registration that is not cancelled are newly absent (an empty list, for example), the sync fails and no event is written. `/status` shows the reason in `sync.lastError`, and the next poll tries again. If that many WRPs really left the register, raise `MAX_MISSING_PERCENT` until the snapshot is applied. WRPs that an accepted snapshot already missed do not count again: while they wait for their cancellation, a few departures at a time would add up to a refusal that never ends.
 - **Cancellation waits.** A WRP that the hub no longer lists is recorded as cancelled only after `CANCEL_AFTER_SNAPSHOTS` different hub snapshots in a row **and** at least `CANCEL_AFTER_HOURS` after it was first absent. The hub publishes about every two hours, also when nothing changed, so the snapshots alone would be over in four hours. They still count, so that a hub that stops publishing cancels nobody. Until then `/status` lists it under `sync.missing`. If it comes back, nothing is recorded.
+- **An announced revocation is not a revocation.** The hub can give a certificate a `revokedAt` in the future while its status is still `valid`. `certificate_revoked` is appended only when the status is `revoked`; until then the date is in `x_source` (see Extensions).
 - **Unknown statuses are not cancellations.** `active`, `suspend…` and `cancelled`/`canceled`/`revoked`/`withdrawn`/`terminated`/`deregistered` are mapped. With any other hub status a registered WRP keeps its recorded status, and a new WRP is not recorded until its status is known. Both are logged as warnings.
 
 `node test/sync.mjs` (also run in CI) checks these cases against a fake hub.
@@ -134,6 +137,8 @@ Unless `OPERATED_FOR_REGISTRAR=true`, the service says that it is not the regist
 - signed statements carry the claim `x_mirror` (`unofficial`, `source_api`);
 - the title and description of `/openapi.yaml` and a banner on `/docs` carry the notice.
 
+The answers of the analysis (see Analysis) do not repeat it: the notice is in the discovery document and in the OpenAPI document that describe them.
+
 Registration records are unchanged (their content is what the change detection compares). The host name is not covered: `registrar.eudi-wallet.dev` still reads like a registrar.
 
 ## Extensions
@@ -144,17 +149,20 @@ None of this is part of EN 319 486. Resources are under `/x`, members are named 
 |---|---|
 | **Lookup by certificate** | `GET /x/certificates/{id}` returns the certificate with its status, the WRP, the intended use and the issue and revocation events. `id` is the fingerprint (`sha-256:<hex>`, bare hex, or base64url as in `x5t#S256`) or the `jti` of a registration certificate. Takes `as_of_sequence` / `evaluated_at` and is available as a signed statement, like `/wrp` |
 | **Dates and intended uses of the hub** | `x_source` in every WRP: the hub's `id`, `earliestKnownAt`, and the hub's own list of intended uses with `createdAt`, `revocationDate`, `status` and `certificateBacked`. `x_source` in an intended use has the hub's `createdAt`, `status` and `revocationDate` for it |
+| **Revocations as the hub states them** | `x_source` in a certificate: `revokedAt` and `revocationReason` of the hub. The date can lie in the future (an announced revocation; `status` is still `valid`), and the reason is the hub's own value, for example `affiliationChanged`. In the registration record this is the list `x_source.certificateRevocations` |
+| **Supervisory authority without contact data** | `x_source.supervisoryAuthority` (`name`, `country`) in a WRP, when the hub gives neither email, phone nor URI for it |
 | **Certificate check** | `x_verification` in every certificate: `verified`, `failed` or `issuer_unknown`, the issuing CA, and `subjectMatchesWrp`. The CA certificates used are at `/x/source-ca.pem` |
 | **Download** | `GET /x/export` lists the files of a register state with URL, size and SHA-256; as a signed statement it vouches for them. `wrp.jsonl` has one WRP per line. The URL names a fixed state, so the file never changes |
 | **Event stream** | `GET /x/events/stream` (Server-Sent Events): new events as they are published. `after_sequence` or `Last-Event-ID` replays everything after a sequence number, so a client that reconnects misses nothing |
 | **Feed** | `GET /x/feed.atom`: the latest 50 events, optionally `?wrp_id=` |
 | **New attestation requests** | `GET /x/attestation-requests.atom`: an entry when a WRP requests a `vct` or doctype for the first time. Optional `?identifier=` (wrpId or another identifier, also one that is not registered yet), `credentialMeta=` (up to 20 times: any of them) and `credentialFormat=`. See below |
+| **Analysis** | Statistics, search, history and data quality of the register, see [Analysis](#analysis) |
 | **Page for people** | `/ui`: search, and one page per WRP with its registration, intended uses and certificates. A browser that opens `/` is sent there |
 | **Verification helper** | `tools/api4rpri-verify.mjs`, see below |
 
 How the hub data gets there:
 
-- **`x_source` is part of the registration record**, so it is in the log and every earlier state has it. A change of the hub's intended uses is therefore a new record. The first sync after an upgrade from a version without `x_source` writes one new record per WRP.
+- **`x_source` is part of the registration record**, so it is in the log and every earlier state has it. A change of the hub's intended uses is therefore a new record, and so is a new, changed or withdrawn revocation date. When an announced revocation takes effect as announced, only `certificate_revoked` is added. The first sync after an upgrade from a version without some of these members writes one new record for every WRP that has data for them.
 - **`earliestKnownAt`** is the earliest time the hub data carries for the WRP: creation of an intended use or provided attestation, or the start of validity of a certificate. The hub publishes no registration date, so this is an upper bound: the WRP was registered no later. `firstRegisteredAt` stays the time this service first saw it.
 - **`x_verification` covers signatures only**: that an access certificate was issued by one of the hub's CAs, and that a registration certificate was signed with a certificate one of them issued. Period of validity and revocation are in `status`. CA certificates are only ever added, so a result can change from `issuer_unknown` to `verified` and never back. The CA certificates are read from the hub's website over TLS; this is the same trust as reading the register data from the hub.
 - **The API is read-only** (API-5.1.1-05). The one exception is `/x/subscriptions`, and only when notifications are turned on.
@@ -214,6 +222,54 @@ node tools/api4rpri-verify.mjs https://registrar.eudi-wallet.dev audit --state h
 
 Without `--trust-anchor <file>` the trust anchor is read from the server itself, which shows only that the answers are consistent. Pin the trust anchor to check who signed.
 
+## Analysis
+
+The resources below say what the register contains in aggregate. The [EUDI Hub Monitor](https://github.com/cre8/eudi-hub-monitor) is built on them. `src/analysis/contract.ts` has the shape of every answer, and the instance OpenAPI document describes them (tag "Analysis").
+
+| Resource | Content |
+|---|---|
+| `GET /x/vocabulary` | names of credentials, fields, purpose categories and data quality rules, and what was grouped |
+| `GET /x/stats/overview` | numbers at a glance, registrations per week, latest events |
+| `GET /x/stats/credentials`, `/x/stats/credential?id=` | who asks for a credential, who issues it, for what purposes |
+| `GET /x/stats/fields?family=`, `/x/stats/field?key=` | which fields are asked for, and how many at once |
+| `GET /x/stats/combinations?family=` | credentials and fields asked for in one intended use |
+| `GET /x/stats/ecosystem` | supply and demand, supervisory authorities, certificates |
+| `GET /x/uses` | intended uses by `family`, `category`, `field` |
+| `GET /x/search`, `/x/search/options` | full-text search with filters, and the values of the filters |
+| `GET /x/parties/{id}` | one party, by the hub's id |
+| `GET /x/changes` | history, by `topic`, `kind`, `month` |
+| `GET /x/quality`, `/x/quality/findings?rule=` | what had to be repaired, and entries that look incomplete |
+
+- **This is the service's interpretation, not register content.** Groupings, plain names, purpose categories and quality rules are its own. The answers are therefore JSON only, whatever the `Accept` header says, and never signed statements. For evidence use `/wrp` and the other resources of EN 319 486.
+- **Latest state only.** `as_of_sequence` and `evaluated_at` are refused with 400. What is in effect, recent or about to expire is counted from `meta.hubSyncedAt`, the time of the hub's data, and not from the clock.
+- **No answer before the first sync.** While the event log is empty, these resources answer 503. An empty register would be a wrong answer, and readers would keep it in place of their last good one.
+- **Fits together or not:** answers with the same `meta.state` were computed from the same data. All answers have an ETag and may be kept for 60 seconds.
+- **No answer grows without limit with the number of parties.** Lists have a `total` and are cut. `offset` and `limit` reach the rest; a larger `limit` than the maximum is taken as the maximum.
+
+| List | Entries |
+|---|---|
+| search results, `/x/uses` | 50, at most 100 |
+| `/x/changes` | 300, at most 500 |
+| findings per rule | 100, at most 500 |
+| parties named in statistics | 50; 100 in the table of fields |
+| intended uses per purpose category or field | 50, the rest in `/x/uses` |
+| graph of issuers and askers | the 200 parties with the most connections |
+| certificates that expire within 90 days | 100 |
+
+**History.** `/x/changes` has the dates the hub gives (registrations, revocations, also announced ones) and what comparing the registration records in the log shows: parties that appear, leave or return, removed intended uses and attestations, status changes. What is removed keeps its history; an announced revocation that is withdrawn leaves none. A party that moves to another `wrpId` under the same hub id, for example with its country, stays one party. `assets/earlier-changes.json` adds what the monitor saw between its first snapshot and the start of this log.
+
+### Keeping the grouping current
+
+New credential types show up as their own family until they are added to `FAMILIES` in `src/analysis/aliases.ts`. Field names that mean the same go into `CLAIM_ALIASES` there. `/x/vocabulary` publishes both mappings, so readers can check what was merged.
+
+Plain field names (`LABELS`) and the parts of whole entries (`CLAIM_PARENTS`) are in `src/analysis/fields.ts`. A field without a plain name is shown under its registered path. Statistics about what is asked together count parties, not intended uses, so a party that registers the same request several times counts once.
+
+Purpose categories (`src/analysis/categories.ts`) come from keywords in the German and English purpose texts. They sort; they do not judge. The data quality rules are in `src/analysis/quality.ts`.
+
+Raise `ANALYSIS_RULES_VERSION` in `src/analysis/analysis.service.ts` with every such change, and `API_VERSION` there with a change of `contract.ts` that breaks a reader. The monitor has a copy of `contract.ts`; keep both identical.
+
+`node test/analysis.mjs` (also run in CI) checks the rules, the history over several hub snapshots, limits, paging and caching against a fake hub, and the answers against the OpenAPI document.
+
 ## Mapping of hub data
 
 | EN 319 486 | EUDI Hub |
@@ -223,11 +279,11 @@ Without `--trust-anchor <file>` the trust anchor is read from the server itself,
 | `legalPerson.legalName`, `tradeName` | `legalNames`, `displayName` |
 | `supportURI` / `email` / `phone` | `contact.*` |
 | `isPSB` | `isPublicSectorBody` |
-| `supervisoryAuthority` | `name` = `legalNames[0]`, `formURI` = `uri` |
+| `supervisoryAuthority` | `name` = `legalNames[0]`, `formURI` = `uri`; without email, phone and uri it is only in `x_source.supervisoryAuthority` |
 | `services[0]` | one service per WRP: `serviceTradeName` = `displayName`, `srvDescription` = `serviceDescriptions`, `intendedUseIds` = hub intended uses, `providesAttestations` from `providedAttestations` (one entry per vct/doctype) |
 | `intendedUses[]` | from the claims `intended_use_id`, `purpose`, `privacy_policy`, `credentials` of the registration certificates (OVR-C.5); the hub's `intendedUseId` equals `intended_use_id` |
 | `certificates[]` | `certificates[]`; validity taken from the certificates (notBefore/notAfter, iat/exp); `tokenId` = `jti` |
-| `revocationReason` | CRLReason names mapped to Table 8; `affiliationChanged` → `unspecified` |
+| `revocationReason` | CRLReason names mapped to Table 8; `affiliationChanged` → `unspecified`; the hub's value is in `x_source` of the certificate |
 
 ## Limits
 
@@ -249,3 +305,9 @@ patched for the first two items:
 3. Clause B.1 names `info.version 0.0.5`, but the content of the draft (WrpReference, service model, change history 0.0.3) is that of yaml 0.0.6.
 4. `Identifier.type` is [1..1] in Table A.2 but optional in the yaml; `typeCode` in the yaml also allows `NTR` and `PSD`, which Table A.16 does not list.
 5. The yaml does not enforce "legalPerson or naturalPerson" (A.2.1) or "at least one of supportURI, email, phone".
+
+## License
+
+[Apache-2.0](LICENSE), except `assets/api4rpri.yaml`: ETSI's OpenAPI document from
+Draft ETSI EN 319 486, which ETSI publishes under BSD-3-Clause (see its
+`info.license`). The register data comes from the EUDI Hub and is not covered.

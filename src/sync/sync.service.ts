@@ -36,9 +36,10 @@ interface SyncState {
   missing?: Record<string, MissingWrp>;
   /**
    * Sequence numbers of the events appended because the mapping changed. They
-   * are new to the log, but say nothing new about the register.
+   * are new to the log, but say nothing new about the register. `restates`:
+   * certainly nothing, the records only gain what the new mapping adds.
    */
-  remaps?: Array<{ from: number; to: number }>;
+  remaps?: Array<{ from: number; to: number; restates?: true }>;
 }
 
 /**
@@ -46,13 +47,20 @@ interface SyncState {
  * mapping changes, so that the next sync reads the hub in full even if the
  * hub itself is unchanged, and records what the new mapping adds.
  */
-const MAPPING_VERSION = 2;
+const MAPPING_VERSION = 3;
 
 interface MissingWrp {
   since: string;
   snapshots: number;
   /** syncedAt of the last hub snapshot counted. */
   lastSnapshot: string | null;
+}
+
+/** `next` says all that `prev` says and at most adds members to it. */
+function onlyAdds(prev: unknown, next: unknown): boolean {
+  if (!prev || !next || typeof prev !== 'object' || typeof next !== 'object') return prev === next;
+  if (Array.isArray(prev) && prev.length !== (next as unknown[]).length) return false;
+  return Object.entries(prev).every(([k, v]) => onlyAdds(v, (next as Record<string, unknown>)[k]));
 }
 
 /**
@@ -71,8 +79,8 @@ interface MissingWrp {
  * The log is append-only, so a wrong event can never be taken back. A
  * snapshot is therefore applied as a whole or not at all, and it is refused
  * (the sync fails and is tried again) when it is incomplete or when more
- * than MAX_MISSING_PERCENT of the registered WRPs are absent from it. A hub
- * status this mapping does not know never becomes a cancellation.
+ * than MAX_MISSING_PERCENT of the registered WRPs are newly absent from it.
+ * A hub status this mapping does not know never becomes a cancellation.
  */
 @Injectable()
 export class SyncService implements OnApplicationShutdown {
@@ -139,7 +147,9 @@ export class SyncService implements OnApplicationShutdown {
     await this.trust.refresh();
     try {
       const current = this.events.head > 0 && this.state.mappingVersion === MAPPING_VERSION;
-      const snap = await this.hub.fetchAll(current ? this.state.etag : undefined);
+      // A cancellation can fall due while the hub stays unchanged; it needs the list, not a 304.
+      const due = Object.values(this.state.missing ?? {}).some((m) => this.cancellationDue(m));
+      const snap = await this.hub.fetchAll(current && !due ? this.state.etag : undefined);
       if (snap === null) {
         this.log.log('Hub unchanged (ETag)');
         this.state.lastSuccessAt = new Date().toISOString();
@@ -165,6 +175,11 @@ export class SyncService implements OnApplicationShutdown {
     writeFileAtomic(this.stateFile, JSON.stringify(this.state, null, 2));
   }
 
+  /** Both conditions for recording an absent WRP as cancelled are met. */
+  private cancellationDue(m: MissingWrp): boolean {
+    return m.snapshots >= this.cfg.cancelAfterSnapshots && Date.now() - Date.parse(m.since) >= this.cfg.cancelAfterHours * 3_600_000;
+  }
+
   private apply(snap: HubSnapshot, remap: boolean): number {
     const today = isoDate(Date.now());
     const recordEvents: NewEvent[] = [];
@@ -172,6 +187,8 @@ export class SyncService implements OnApplicationShutdown {
     const revokeEvents: NewEvent[] = [];
     const seen = new Set<string>();
     const nextRecords = new Map<string, RecordContent>();
+    // With another mapping than last time: whether the records only gain what it adds.
+    let restates = remap && this.events.head > 0;
 
     for (const w of snap.wrps) {
       const wrpId = wrpIdOf(w);
@@ -198,6 +215,7 @@ export class SyncService implements OnApplicationShutdown {
       }
       const content = recordContent(w, wrpId, this.cfg.publicBaseUrl, this.cfg.defaultServiceIdentifier, prev, today, status);
       if (!prev || jcs(prev) !== jcs(content)) {
+        restates &&= !!prev && onlyAdds(prev, content);
         recordEvents.push(this.recordEvent(content));
         nextRecords.set(wrpId, content);
       }
@@ -234,14 +252,18 @@ export class SyncService implements OnApplicationShutdown {
     }
 
     // WRPs that the hub no longer lists. Their registration is recorded as
-    // cancelled only after they stayed away for several snapshots and long enough.
+    // cancelled only after they stayed away for several snapshots and long
+    // enough: the hub can publish several snapshots within a few hours.
     const registered = [...this.records].filter(([, r]) => r.registration_status !== 'cancelled');
     const absent = registered.filter(([wrpId]) => !seen.has(wrpId));
     // At least one, so that a small register can still lose a WRP.
     const allowed = Math.max(1, Math.floor((registered.length * this.cfg.maxMissingPercent) / 100));
-    if (absent.length > allowed) {
+    // Those absent before were accepted with an earlier snapshot. Counted again, they would add up
+    // while they wait for their cancellation, and a refused snapshot cancels nobody.
+    const lost = absent.filter(([wrpId]) => !this.state.missing?.[wrpId]).length;
+    if (lost > allowed) {
       throw new Error(
-        `Hub snapshot ${snap.syncedAt} refused: ${absent.length} of ${registered.length} registered WRPs are absent ` +
+        `Hub snapshot ${snap.syncedAt} refused: ${lost} of ${registered.length} registered WRPs are newly absent ` +
           `(at most ${allowed} accepted, MAX_MISSING_PERCENT=${this.cfg.maxMissingPercent})`,
       );
     }
@@ -253,14 +275,17 @@ export class SyncService implements OnApplicationShutdown {
         : m.lastSnapshot === snap.syncedAt
           ? m // the same hub snapshot read again
           : { since: m.since, snapshots: m.snapshots + 1, lastSnapshot: snap.syncedAt };
-      const hours = (Date.now() - Date.parse(entry.since)) / 3_600_000;
-      if (entry.snapshots < this.cfg.cancelAfterSnapshots || hours < this.cfg.cancelAfterHours) {
+      if (!this.cancellationDue(entry)) {
         missing[wrpId] = entry;
-        this.log.warn(`WRP ${wrpId} not listed by the hub (before cancellation: ${entry.snapshots} of ${this.cfg.cancelAfterSnapshots} snapshots, ${Math.floor(hours)} of ${this.cfg.cancelAfterHours} hours)`);
+        this.log.warn(
+          `WRP ${wrpId} not listed by the hub since ${entry.since} (${entry.snapshots} snapshots; ` +
+            `cancelled after ${this.cfg.cancelAfterSnapshots} and ${this.cfg.cancelAfterHours} hours)`,
+        );
         continue;
       }
       const services = (prev.services ?? []).map((s) => ({ ...s, status: 'revoked' as const, revokedAt: s.revokedAt ?? today }));
       const content: RecordContent = { ...prev, registration_status: 'cancelled', services };
+      restates = false;
       recordEvents.push(this.recordEvent(content));
       nextRecords.set(wrpId, content);
       this.log.warn(`WRP ${wrpId} not listed by the hub since ${entry.since}; registration recorded as cancelled`);
@@ -272,7 +297,8 @@ export class SyncService implements OnApplicationShutdown {
       // Saved before the events, so that they never appear without the mark. Marks beyond
       // the head are left over from a batch that was not written.
       const from = this.events.head + 1;
-      this.state.remaps = [...(this.state.remaps ?? []).filter((r) => r.to < from), { from, to: this.events.head + batch.length }];
+      const mark = { from, to: this.events.head + batch.length, ...(restates && batch.length === recordEvents.length ? { restates: true as const } : {}) };
+      this.state.remaps = [...(this.state.remaps ?? []).filter((r) => r.to < from), mark];
       writeFileAtomic(this.stateFile, JSON.stringify(this.state, null, 2));
     }
     const appended = this.events.append(batch);

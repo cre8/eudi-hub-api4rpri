@@ -43,16 +43,21 @@ export interface AppConfig {
   mirror: boolean;
   /** Name of the party that runs the mirror (shown in the discovery document). */
   mirrorOperator?: string;
-  /** A WRP is recorded as cancelled after it was absent from this many hub snapshots in a row. */
+  /** A WRP is recorded as cancelled after it was absent from this many hub snapshots in a row ... */
   cancelAfterSnapshots: number;
   /** ... and for at least this many hours: how often the hub publishes snapshots is up to the hub. */
   cancelAfterHours: number;
-  /** A snapshot is refused when more than this share (percent, but at least one WRP) of the registered WRPs is absent from it. */
+  /** A snapshot is refused when more than this share (percent, but at least one WRP) of the registered WRPs is newly absent from it. */
   maxMissingPercent: number;
   /** Where the source register publishes its CA certificates (PEM or DER). */
   sourceCaUrls: string[];
   /** Optional PEM bundle with CA certificates of the source register. */
   sourceCaPath?: string;
+  /**
+   * JSON file with changes of the register seen before the event log began (see
+   * assets/earlier-changes.json), added to the analysis under /x.
+   */
+  earlierChangesPath?: string;
   /** Optional externally issued signing material (PEM files). */
   signingKeyPath?: string;
   signingChainPath?: string;
@@ -60,6 +65,8 @@ export interface AppConfig {
   /** Undefined: subscriptions are off, and the service is read-only. */
   notifications?: NotificationsConfig;
 }
+
+const HUB_URL = 'https://api.eudi-hub.gov.de/transparency';
 
 function trimSlash(u: string): string {
   return u.replace(/\/+$/, '');
@@ -90,11 +97,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     if (!Number.isInteger(v) || v < min || v > max) throw new Error(`${name} must be an integer from ${min} to ${max}`);
     return v;
   };
+  const hubBaseUrl = trimSlash(env.HUB_BASE_URL ?? HUB_URL);
   const dataDir = path.resolve(env.DATA_DIR ?? 'data');
   return {
     port,
     publicBaseUrl: trimSlash(env.PUBLIC_BASE_URL ?? `http://localhost:${port}`),
-    hubBaseUrl: trimSlash(env.HUB_BASE_URL ?? 'https://api.eudi-hub.gov.de/transparency'),
+    hubBaseUrl,
     syncIntervalMs: Number(env.SYNC_INTERVAL_MS ?? 60 * 60 * 1000),
     dataDir,
     registrarId: env.REGISTRAR_ID ?? (mirror ? 'DE-EUDI-HUB-MIRROR' : 'DE-EUDI-HUB'),
@@ -114,6 +122,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       .map((s) => s.trim())
       .filter(Boolean),
     sourceCaPath: env.SOURCE_CA_PATH || undefined,
+    // The asset is about the real register; a log of another hub has another history.
+    earlierChangesPath: (env.EARLIER_CHANGES_PATH ?? (hubBaseUrl === HUB_URL ? path.join(__dirname, '..', 'assets', 'earlier-changes.json') : '')) || undefined,
     signingKeyPath: env.SIGNING_KEY_PATH || undefined,
     signingChainPath: env.SIGNING_CHAIN_PATH || undefined,
     trustAnchorPath: env.TRUST_ANCHOR_PATH || undefined,

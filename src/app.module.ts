@@ -12,6 +12,8 @@ import { RegisterController } from './api/register.controller';
 import { LogController } from './api/log.controller';
 import { DiscoveryController } from './api/discovery.controller';
 import { ExtensionsController } from './api/extensions.controller';
+import { AnalysisController } from './analysis/analysis.controller';
+import { AnalysisService } from './analysis/analysis.service';
 import { AttestationRequestsController } from './notify/attestation-requests.controller';
 import { NotificationsModule } from './notify/notifications.module';
 
@@ -21,8 +23,8 @@ export class AppModule implements OnModuleInit, OnApplicationBootstrap {
     return {
       module: AppModule,
       imports: [CoreModule.register(cfg), ...(cfg.notifications ? [NotificationsModule.register(cfg.notifications)] : [])],
-      controllers: [DiscoveryController, RegisterController, LogController, ExtensionsController, AttestationRequestsController],
-      providers: [{ provide: APP_FILTER, useClass: ApiExceptionFilter }, ResponderService],
+      controllers: [DiscoveryController, RegisterController, LogController, ExtensionsController, AttestationRequestsController, AnalysisController],
+      providers: [{ provide: APP_FILTER, useClass: ApiExceptionFilter }, ResponderService, AnalysisService],
     };
   }
 

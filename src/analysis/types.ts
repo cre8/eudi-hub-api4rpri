@@ -1,0 +1,180 @@
+import type { EventKind, Text } from './contract';
+
+/*
+ * The model behind the analysis resources. Raw* are the shapes of the transparency API,
+ * as far as the analysis reads them; adapter.ts rebuilds them from the register state.
+ */
+export interface RawText {
+  lang: string;
+  value: string;
+}
+
+export interface RawCredentialMeta {
+  vctValues?: string[];
+  doctypeValue?: string;
+}
+
+export interface RawRequestedCredential {
+  format: string;
+  meta?: RawCredentialMeta;
+  claims?: { path?: unknown[] }[];
+}
+
+export interface RawIntendedUse {
+  intendedUseId: string;
+  status: string;
+  purpose?: RawText[];
+  privacyPolicy?: string | null;
+  createdAt: string;
+  revocationDate?: string | null;
+  requestedCredentials?: RawRequestedCredential[];
+}
+
+export interface RawProvidedAttestation {
+  id: string;
+  createdAt: string;
+  format: string;
+  meta?: RawCredentialMeta;
+}
+
+export interface RawCertificate {
+  status: string;
+  validFrom: string;
+  validUntil: string;
+  revokedAt?: string | null;
+  revocationReason?: string | null;
+  certificateType?: string;
+  intendedUseId?: string | null;
+  tokenId?: string;
+}
+
+export interface RawRelyingParty {
+  id: string;
+  displayName: string;
+  legalNames?: string[];
+  country?: string;
+  identifiers?: { typeUri: string; value: string }[];
+  infoUris?: string[];
+  contact?: { supportUris?: string[]; emails?: string[]; phones?: string[] };
+  serviceDescriptions?: RawText[];
+  entitlements?: string[];
+  isPublicSectorBody?: boolean;
+  supervisoryAuthority?: {
+    legalNames?: string[];
+    country?: string;
+    email?: string;
+    phone?: string;
+    uri?: string;
+  } | null;
+  status: string;
+  providedAttestations?: RawProvidedAttestation[];
+  intendedUses?: RawIntendedUse[];
+  certificates?: RawCertificate[];
+}
+
+/* ---------- normalised ---------- */
+
+export interface Claim {
+  /** The path exactly as registered. */
+  raw: string[];
+  /** Canonical path within the credential family, segments joined by `/`. */
+  path: string;
+  /** `<family>|<path>`: identifies the field across all credential types of a family. */
+  key: string;
+  /** The registered path had to be repaired to read it (several names in one segment, dots, quotes). */
+  repaired: boolean;
+}
+
+export interface RequestedCredential {
+  format: string;
+  rawType: string;
+  type: string;
+  family: string;
+  claims: Claim[];
+}
+
+export interface IntendedUse {
+  id: string;
+  status: string;
+  createdAt: string;
+  revokedAt: string | null;
+  purpose: Text;
+  privacyPolicy: string | null;
+  categories: string[];
+  credentials: RequestedCredential[];
+}
+
+export interface ProvidedAttestation {
+  id: string;
+  createdAt: string;
+  format: string;
+  rawType: string;
+  type: string;
+  family: string;
+}
+
+export interface Certificate {
+  kind: string;
+  status: string;
+  validFrom: string;
+  validUntil: string;
+  revokedAt: string | null;
+  reason: string | null;
+  intendedUseId: string | null;
+}
+
+export interface Authority {
+  name: string;
+  uri: string | null;
+  email: string | null;
+  phone: string | null;
+}
+
+export interface RelyingParty {
+  id: string;
+  name: string;
+  legalNames: string[];
+  country: string;
+  isPublic: boolean;
+  entitlements: string[];
+  status: string;
+  description: Text;
+  infoUris: string[];
+  supportUris: string[];
+  emails: string[];
+  phones: string[];
+  authority: Authority | null;
+  provides: ProvidedAttestation[];
+  uses: IntendedUse[];
+  certificates: Certificate[];
+  roles: { issuer: boolean; verifier: boolean };
+}
+
+export interface Family {
+  id: string;
+  label: string;
+  labelDe?: string;
+  description?: string;
+  descriptionDe?: string;
+  types: string[];
+}
+
+export interface RegisterEvent {
+  /** ISO timestamp the register gives, or for changes only a comparison can see the time the log published them. */
+  at: string;
+  kind: EventKind;
+  /** `register`: read from a date in the register. `snapshot`: found by comparing two register states. */
+  source: 'register' | 'snapshot';
+  rpId: string;
+  rpName: string;
+  /** Set for events about one intended use, so a reader can show its purpose in the chosen language. */
+  purpose?: Text;
+  detail: string;
+}
+
+export interface QualityIssue {
+  rule: string;
+  rpId: string;
+  rpName: string;
+  detail: string;
+}

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Middleware that mirrors the EUDI Hub Transparency API as an ETSI EN 319 486 (draft V0.0.3) API4RPRI",
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "node dist/main.js",
@@ -13,6 +13,7 @@
     "test:notify": "npm run build && node test/notify.mjs",
     "test:subscriptions": "npm run build && node test/subscriptions.mjs",
     "test:sync": "npm run build && node test/sync.mjs",
+    "test:analysis": "npm run build && node test/analysis.mjs",
     "test:verify": "npm run build && node test/verify.mjs",
     "verify": "node tools/api4rpri-verify.mjs"
   },
@@ -30,6 +31,7 @@
     "@peculiar/x509": "^3.1.0",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
+    "minisearch": "^7.2.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
     "yaml": "^2.9.1"

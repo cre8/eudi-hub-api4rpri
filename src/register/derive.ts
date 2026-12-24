@@ -124,6 +124,8 @@ export function deriveRegister(events: LogEvent[], evaluatedAt: string, verify?:
     const current = a.records[a.records.length - 1];
     const r = current.payload;
 
+    const sourceRevocations = new Map(r.x_source?.certificateRevocations?.map((x) => [x.fingerprint, x]));
+
     const certificates: Certificate[] = a.certs.map((c) => {
       const out: Certificate = {
         certificateType: c.parsed.certificateType,
@@ -148,6 +150,8 @@ export function deriveRegister(events: LogEvent[], evaluatedAt: string, verify?:
         if (c.parsed.tokenId) out.tokenId = c.parsed.tokenId; // API-5.5.2-04
       }
       if (verify) out.x_verification = verify(c.parsed, wrpId);
+      const src = sourceRevocations.get(c.parsed.fingerprint);
+      if (src) out.x_source = { revokedAt: src.revokedAt, ...(src.reason ? { revocationReason: src.reason } : {}) };
       return out;
     });
 
@@ -268,6 +272,8 @@ export function deriveRegister(events: LogEvent[], evaluatedAt: string, verify?:
         ...(dates.length ? { earliestKnownAt: dates[0] } : {}),
         intendedUses: r.x_source.intendedUses.map((u) => ({ ...u, certificateBacked: iuMap.has(u.intendedUseId) })),
         providedAttestations: r.x_source.providedAttestations,
+        // certificateRevocations of the record are in x_source of the certificates.
+        ...(r.x_source.supervisoryAuthority ? { supervisoryAuthority: r.x_source.supervisoryAuthority } : {}),
       };
     }
     wrps.push(wrp);

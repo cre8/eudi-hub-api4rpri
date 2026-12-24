@@ -31,6 +31,7 @@ jobs:
       - run: node test/notify.mjs
       - run: node test/subscriptions.mjs
       - run: node test/verify.mjs
+      - run: node test/analysis.mjs
 
       - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4

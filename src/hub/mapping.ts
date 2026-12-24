@@ -7,6 +7,7 @@ import {
   RevocationReason,
   SignedArtifact,
   SourceInfo,
+  SourceRevocation,
   SupervisoryAuthority,
   WalletRelyingPartyService,
 } from '../common/types';
@@ -44,7 +45,7 @@ export function wrpIdOf(w: HubWrp): string | undefined {
   const p = w.identifiers.find((i) => i.typeUri === PSEUDONYM_TYPE);
   if (p) return `DP:${w.country}-${p.value}`;
   for (const c of w.certificates) {
-    const id = certificateSubjectId(c);
+    const id = parseHubCertificate(c)?.subjectId;
     if (id) return id;
   }
   return undefined;
@@ -103,12 +104,31 @@ const isoOrUndefined = (v: unknown): string | undefined => {
   return Number.isNaN(t) ? undefined : new Date(t).toISOString();
 };
 
+/** Revocation dates (also future ones) and unmapped reasons of the hub, by certificate. */
+function certificateRevocations(w: HubWrp): SourceRevocation[] {
+  const out = new Map<string, SourceRevocation>();
+  for (const c of w.certificates) {
+    const revokedAt = isoOrUndefined(c.revokedAt);
+    const fp = revokedAt && parseHubCertificate(c)?.fingerprint;
+    if (fp) out.set(fp, { fingerprint: fp, revokedAt, reason: c.revocationReason ?? undefined });
+  }
+  return [...out.values()].sort((a, b) => cmpUtf8(a.fingerprint, b.fingerprint));
+}
+
+/** Clause A.2.8 requires at least one of email, phone and formURI. */
+function hasContact(sa: NonNullable<HubWrp['supervisoryAuthority']>): boolean {
+  return !!(sa.email || sa.phone || sa.uri);
+}
+
 /**
  * Hub data without an element in the WRP data model: the hub's own list of
- * intended uses (also those without a registration certificate) and its
- * dates. Sorted, so that a changed order in the hub is not a change.
+ * intended uses (also those without a registration certificate), its dates,
+ * and what the mapping would lose. Sorted, so that a changed order in the
+ * hub is not a change.
  */
 export function sourceInfo(w: HubWrp): SourceInfo {
+  const revocations = certificateRevocations(w);
+  const sa = w.supervisoryAuthority;
   return {
     id: w.id,
     intendedUses: w.intendedUses
@@ -124,7 +144,9 @@ export function sourceInfo(w: HubWrp): SourceInfo {
       .sort((a, b) => cmpUtf8(a.intendedUseId, b.intendedUseId)),
     providedAttestations: [...w.providedAttestations]
       .sort((a, b) => cmpUtf8(String(a.id), String(b.id)))
-      .map((p) => ({ format: p.format, meta: p.meta ?? {}, createdAt: isoOrUndefined(p.createdAt) })),
+      .map((p) => ({ id: p.id, format: p.format, meta: p.meta ?? {}, createdAt: isoOrUndefined(p.createdAt) })),
+    certificateRevocations: revocations.length ? revocations : undefined,
+    supervisoryAuthority: sa?.legalNames[0] && !hasContact(sa) ? { name: sa.legalNames[0], country: sa.country } : undefined,
   };
 }
 
@@ -159,7 +181,7 @@ export function recordContent(
 
   let supervisoryAuthority: SupervisoryAuthority | undefined;
   const sa = w.supervisoryAuthority;
-  if (sa && (sa.email || sa.phone || sa.uri)) {
+  if (sa && hasContact(sa)) {
     supervisoryAuthority = {
       name: sa.legalNames[0],
       country: sa.country,
@@ -255,9 +277,10 @@ export function parseArtifact(a: SignedArtifact): ParsedCertificate {
   return p;
 }
 
-function certificateSubjectId(c: HubCertificate): string | undefined {
+/** undefined for a certificate that cannot be parsed. */
+function parseHubCertificate(c: HubCertificate): ParsedCertificate | undefined {
   try {
-    return parseArtifact(hubCertificateArtifact(c)).subjectId;
+    return parseArtifact(hubCertificateArtifact(c));
   } catch {
     return undefined;
   }
@@ -281,7 +304,7 @@ export function mapRevocationReason(r: string | undefined): RevocationReason {
     case 'registration_cancelled':
       return 'registration_cancelled';
     default:
-      // includes affiliationChanged, which Table 8 does not list
+      // includes affiliationChanged, which Table 8 does not list; the hub's value is in x_source
       return 'unspecified';
   }
 }
