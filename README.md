@@ -48,7 +48,20 @@ systemctl --user start eudi-hub-api4rpri
 journalctl --user -u eudi-hub-api4rpri -f
 ```
 
-Update to the latest image: `podman auto-update` (or enable `systemctl --user enable --now podman-auto-update.timer` for a daily check). `podman auto-update` replaces the image, not the units: when `eudi-hub-api4rpri.container` has changed here, download it again, then `systemctl --user daemon-reload && systemctl --user restart eudi-hub-api4rpri`. Pin a version by setting `Image=ghcr.io/cre8/eudi-hub-api4rpri:<version>` instead.
+Update to the latest image: `podman auto-update` (or enable `systemctl --user enable --now podman-auto-update.timer` for a daily check). Pin a version by setting `Image=ghcr.io/cre8/eudi-hub-api4rpri:<version>` instead.
+
+`podman auto-update` replaces the image, not the units. When they have changed here, download all of them again (the env file stays as it is):
+
+```bash
+cd ~/.config/containers/systemd/eudi-hub-api4rpri
+for f in eudi-hub-api4rpri.container eudi-hub-api4rpri.volume eudi-hub-api4rpri-notify.volume; do
+  curl -fsSLO https://raw.githubusercontent.com/cre8/eudi-hub-api4rpri/main/deploy/quadlet/eudi-hub-api4rpri/$f
+done
+systemctl --user daemon-reload
+systemctl --user restart eudi-hub-api4rpri
+```
+
+If systemd then says `Unit eudi-hub-api4rpri.service not found`, Podman could not read the container file, for example because a volume file it names is missing. This shows the reason: `/usr/lib/systemd/system-generators/podman-system-generator --user --dryrun 2>&1 | grep -i convert`.
 
 - The container runs as user `node`. Port 3000 is reachable only on `root_tr`, so only through Traefik.
 - **The volume `eudi-hub-api4rpri-data` is backed up nightly** (restic, encrypted, to Google Drive; restore-tested): see [deploy/backup/README.md](deploy/backup/README.md). It holds the event log, `log_id` and the signing keys. Losing it starts a new log (new `log_id`, epoch 1) with a new trust anchor, and every earlier signed statement and tree head becomes unverifiable.
@@ -62,7 +75,7 @@ Update to the latest image: `podman auto-update` (or enable `systemctl --user en
 
 1. Wait until the server has the image with the site (`podman auto-update`).
 2. In Cloudflare, remove the custom domain `monitor.eudi-wallet.dev` from the Worker `eudi-hub-monitor`. If its DNS record is still there afterwards, delete it. Then add a record `monitor` that points where `registrar` does (for example a CNAME to `registrar.eudi-wallet.dev`), *DNS only*.
-3. On the server, download `eudi-hub-api4rpri.container` again, then `systemctl --user daemon-reload && systemctl --user restart eudi-hub-api4rpri`. Traefik now asks for the certificate, which is why the DNS record comes first.
+3. On the server, download the units again and restart, with the commands [above](#deployment-rootless-podman--quadlet-behind-traefik). Traefik now asks for the certificate, which is why the DNS record comes first.
 
 Check: `curl -sS https://monitor.eudi-wallet.dev/api/vocabulary | head -c 200`. After that the Worker can be deleted.
 
