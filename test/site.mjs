@@ -68,6 +68,8 @@ for (const [name, value] of [['SMTP_URL', '"smtp://127.0.0.1:1"'], ['SMTP_URL', 
   const c = loadConfig({ ...withMail, [name]: value });
   check(`no mails with ${name}=${value}`, !c.notifications.mail && c.problems.length === 1 && c.problems[0].includes(name) && !c.problems[0].includes('secret'));
 }
+for (const only of [{ CLOUDFLARE_ACCOUNT_ID: '0'.repeat(32) }, { CLOUDFLARE_API_TOKEN: 't' }]) check(`the notice names the mail provider with ${Object.keys(only)}`, without({ SMTP_URL: '', PRIVACY_MAIL_PROVIDER: '', ...only }, /also needs PRIVACY_MAIL_PROVIDER$/));
+check('blank settings count as not set', loadConfig({ ...env, NOTIFICATIONS_ENABLED: 'true', NOTIFY_DATA_DIR: path.join(tmp, 'n'), CLOUDFLARE_ACCOUNT_ID: ' ', CLOUDFLARE_API_TOKEN: ' ' }).problems.length === 0);
 check('a sender with a name', loadConfig({ ...withMail, MAIL_FROM: 'EUDI Hub Monitor <n@mirror.test>' }).problems.length === 0);
 check('a notice somewhere else does for mails', loadConfig({ ...withMail, PRIVACY_EMAIL: '', PRIVACY_NOTICE_URL: 'https://x.example' }).notifications.mail.privacyNoticeUrl === 'https://x.example');
 check('the page comes before a notice somewhere else', loadConfig({ ...withMail, PRIVACY_NOTICE_URL: 'https://x.example' }).notifications.mail.privacyNoticeUrl === 'https://monitor.test/#/privacy');

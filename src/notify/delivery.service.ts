@@ -7,6 +7,7 @@ import { SignerService } from '../crypto/signer.service';
 import { EventLogService, LOG_APPENDED } from '../log/event-log.service';
 import { matchesFilter } from './attestation-filter.dto';
 import { AttestationRequest, AttestationRequestsService } from './attestation-requests.service';
+import { mailProblem } from './mail-problem';
 import { NotificationMail } from './mails';
 import { matchJson, webhookMessage } from './message';
 import { Subscription, SubscriptionStore } from './subscription.store';
@@ -120,10 +121,8 @@ export class DeliveryService implements OnApplicationBootstrap, BeforeApplicatio
     const wait = RETRY_AFTER[Math.min(attempts, RETRY_AFTER.length) - 1];
     s.failure = { since, attempts, nextAt: new Date(now + wait).toISOString(), reason: err instanceof WebhookError ? err.message : 'the message could not be sent' };
     if (now - Date.parse(since) >= PAUSE_AFTER) s.state = 'paused';
-    // Without the message of other errors: it can hold the address.
-    const e = err as { name?: string; code?: unknown };
     this.log.warn(
-      `Subscription ${s.id}: delivery ${attempts} by ${s.channel} failed (${err instanceof WebhookError ? err.message : `${e?.name ?? 'Error'} ${e?.code ?? ''}`.trim()})` +
+      `Subscription ${s.id}: delivery ${attempts} by ${s.channel} failed (${err instanceof WebhookError ? err.message : mailProblem(err)})` +
         (s.state === 'paused' ? '; paused' : `; next in ${wait / MINUTE} min`),
     );
   }
@@ -138,7 +137,7 @@ export class DeliveryService implements OnApplicationBootstrap, BeforeApplicatio
     await this.mailer.send(NotificationMail, {
       to: { address: s.target },
       data: { subscription: s, requests: matches },
-      // The same mail sent twice has the same Message-ID.
+      // The same mail sent twice has the same Message-ID (by SMTP; Cloudflare sets its own).
       idempotencyKey: `${s.id}-${matches[0].id}-${matches[matches.length - 1].id}`,
       retry: false, // retried here, also after a restart
       signal: AbortSignal.timeout(MAIL_TIMEOUT),

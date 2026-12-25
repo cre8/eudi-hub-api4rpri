@@ -125,8 +125,10 @@ The event log is written so that a crash, a kill or a full disk never leaves it 
 | `SIGNING_KEY_PATH`, `SIGNING_CHAIN_PATH`, `TRUST_ANCHOR_PATH` | – | PEM files of a real signing key; otherwise a local trust anchor and signing certificate are generated in `DATA_DIR/keys` |
 | `NOTIFICATIONS_ENABLED` | `false` | `true` turns on webhook and e-mail subscriptions (see Notifications) |
 | `NOTIFY_DATA_DIR` | `./notify` (image: `/notify`) | Subscriptions and the key of their tokens. Must not be in `DATA_DIR` |
-| `SMTP_URL`, `MAIL_FROM` | – | Mail relay (`smtp://user:password@host:587` with STARTTLS, or `smtps://…:465`) and sender. Without them only webhooks are offered |
-| `PRIVACY_NOTICE_URL` | – | A privacy notice somewhere else, linked where people subscribe and in every mail. `SMTP_URL` needs this or the page of the monitor |
+| `MAIL_FROM` | – | Sender of the mails, `Name <address>`. Without it, and one of the two ways to send, only webhooks are offered |
+| `SMTP_URL` | – | Sends by an SMTP server: `smtp://user:password@host:587` with STARTTLS, or `smtps://…:465` |
+| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | – | Sends by the REST API of Cloudflare Email Sending, with a token that has the permission *Email Sending: Edit*. Comes before `SMTP_URL` |
+| `PRIVACY_NOTICE_URL` | – | A privacy notice somewhere else, linked where people subscribe and in every mail. E-mail needs this or the page of the monitor |
 | `PRIVACY_OPERATOR`, `PRIVACY_ADDRESS`, `PRIVACY_EMAIL`, … | – | The privacy notice as a page of the monitor (see Privacy notice) |
 | `MAX_SUBSCRIPTIONS` | `1000` | Total limit, including unconfirmed ones |
 
@@ -239,6 +241,7 @@ curl https://registrar.eudi-wallet.dev/x/subscriptions -H 'Content-Type: applica
 - **Signature:** `X-Api4rpri-Signature` is a detached JWS (RFC 7515, appendix F) over the exact body. Insert the base64url of the body between the two dots and check it like a signed statement. Also check that `url` in the body is your own.
 - **Limits:** 10 new subscriptions per client address and hour, 3 confirmation mails per address and day, 20 new webhooks per host and hour. The client address comes from `X-Forwarded-For` of a proxy on a private network. If Traefik does not see the real address (possible with rootless Podman), all clients share these limits.
 - **Bounces** that arrive later are not detected.
+- **Mail server not reached:** the log then says, for example, `SMTP connection to smtp.example.com:465 failed: ETIMEDOUT`. Many hosting providers block outgoing ports 25 and 465. Port 587 is usually open, but Cloudflare's SMTP server has only port 465; use its REST API instead (`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`), which needs only HTTPS.
 - `/status` shows how many subscriptions are active, pending, paused and failing.
 
 To turn it on, the server needs the units `eudi-hub-api4rpri-notify.volume` and the changed `.container`; without that volume the subscriptions are lost at the next update of the image. For e-mail, SPF, DKIM and DMARC have to be set up for the domain in `MAIL_FROM`, and the operator has to provide the privacy notice.
@@ -252,7 +255,7 @@ With the settings below the monitor has the page `#/privacy`, in English and Ger
 | `PRIVACY_OPERATOR`, `PRIVACY_ADDRESS`, `PRIVACY_EMAIL` | Who is responsible: name, postal address, e-mail address |
 | `PRIVACY_AUTHORITY`, `PRIVACY_OFFICER` | Optional: the supervisory authority; the contact of the data protection officer |
 | `PRIVACY_HOSTING` | Hosting provider and country, or `own` for a server of your own |
-| `PRIVACY_MAIL_PROVIDER`, `PRIVACY_MAIL_LOG_DAYS` | With `SMTP_URL`: company, address and country of the mail provider, and for how many days it keeps delivery logs |
+| `PRIVACY_MAIL_PROVIDER`, `PRIVACY_MAIL_LOG_DAYS` | With e-mail: company, address and country of the mail provider, and for how many days it keeps delivery logs |
 | `PRIVACY_TRANSFER`, `PRIVACY_TRANSFER_DE` | `none`, or a sentence in each language about processing outside the EU/EEA: the country, the safeguard, and where a copy of it is available. `https://` addresses become links |
 | `PRIVACY_LOG_DAYS` | After how many days the log of the service is deleted at the latest (`MaxRetentionSec` in `journald.conf`) |
 | `PRIVACY_ACCESS_LOG_DAYS` | The same for the access logs of the reverse proxy; `0` if it writes none |
@@ -262,6 +265,7 @@ The service cannot check whether the notice is true. The operator has to see to 
 - there are data processing agreements with the mail and the hosting provider,
 - the mail provider does not track opened mails and links, and does not keep the contents of mails (they have the links to confirm),
 - the volume `eudi-hub-api4rpri-notify` is in no backup,
+- addresses are removed from the block list of the mail provider on request (Cloudflare: *Suppressions*),
 - subscriptions are deleted on request, and when mails to them bounce: stop the service, remove the entry from `subscriptions.json` in that volume, start it again.
 
 The record of a confirmation is deleted when someone unsubscribes; after that the consent to earlier mails can no longer be proven. The text is no legal advice.

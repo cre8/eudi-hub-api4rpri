@@ -1,13 +1,16 @@
 import * as path from 'node:path';
 import type { PrivacyNotice } from './analysis/contract';
 
+/** How mails are sent: by an SMTP server, or by the REST API of Cloudflare. */
+export type MailWay = { smtpUrl: string } | { cloudflare: { accountId: string; apiToken: string } };
+
 /** Webhook and e-mail notifications (docs/proposals/notifications.md). */
 export interface NotificationsConfig {
   /** Directory for the subscriptions. Holds personal data: not DATA_DIR, which is backed up. */
   dataDir: string;
   maxSubscriptions: number;
   /** E-mail is offered only if this is set. */
-  mail?: { smtpUrl: string; from: string; privacyNoticeUrl: string };
+  mail?: { by: MailWay; from: string; privacyNoticeUrl: string };
   /** Shown where people subscribe. */
   privacyNoticeUrl?: string;
 }
@@ -90,13 +93,32 @@ function trimSlash(u: string): string {
   return u.replace(/\/+$/, '');
 }
 
+const mailWanted = (env: NodeJS.ProcessEnv): boolean => !!(env.SMTP_URL || env.CLOUDFLARE_ACCOUNT_ID?.trim() || env.CLOUDFLARE_API_TOKEN?.trim());
+
+/** Throws without the values: they have a password or a token in them. */
+function loadMailWay(env: NodeJS.ProcessEnv): MailWay {
+  const accountId = env.CLOUDFLARE_ACCOUNT_ID?.trim();
+  const apiToken = env.CLOUDFLARE_API_TOKEN?.trim();
+  if (accountId || apiToken) {
+    if (!accountId || !apiToken) throw new Error('CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN need each other');
+    if (!/^[0-9a-f]{32}$/i.test(accountId)) throw new Error('CLOUDFLARE_ACCOUNT_ID must be the 32 characters (0-9, a-f) of the account ID, without quotes');
+    if (!/^[\w.~+/=-]+$/.test(apiToken)) throw new Error('CLOUDFLARE_API_TOKEN must be the token as Cloudflare shows it, without quotes and not percent-encoded');
+    return { cloudflare: { accountId, apiToken } };
+  }
+  const url = URL.canParse(env.SMTP_URL!) ? new URL(env.SMTP_URL!) : undefined;
+  if (!url?.hostname || !/^smtps?:$/.test(url.protocol)) {
+    throw new Error('SMTP_URL must be smtp://user:password@host:587 or smtps://…:465, without quotes, and with special characters in user and password percent-encoded');
+  }
+  return { smtpUrl: env.SMTP_URL! };
+}
+
 /** The notice must not say anything that the operator has not said: when something is missing there is no notice, never a default. */
 function loadPrivacy(env: NodeJS.ProcessEnv): PrivacyNotice | undefined {
   const names = Object.keys(env).filter((n) => /^PRIVACY_(?!NOTICE_URL$)/.test(n) && env[n]?.trim());
   if (!names.length) return undefined;
   const get = (name: string): string | null => env[name]?.trim() || null;
   const required = ['PRIVACY_OPERATOR', 'PRIVACY_ADDRESS', 'PRIVACY_EMAIL', 'PRIVACY_HOSTING', 'PRIVACY_TRANSFER', 'PRIVACY_LOG_DAYS', 'PRIVACY_ACCESS_LOG_DAYS'];
-  if (env.SMTP_URL || get('PRIVACY_MAIL_PROVIDER') || get('PRIVACY_MAIL_LOG_DAYS')) required.push('PRIVACY_MAIL_PROVIDER', 'PRIVACY_MAIL_LOG_DAYS');
+  if (mailWanted(env) || get('PRIVACY_MAIL_PROVIDER') || get('PRIVACY_MAIL_LOG_DAYS')) required.push('PRIVACY_MAIL_PROVIDER', 'PRIVACY_MAIL_LOG_DAYS');
   const none = get('PRIVACY_TRANSFER') === 'none';
   if (get('PRIVACY_TRANSFER') && !none) required.push('PRIVACY_TRANSFER_DE');
   const missing = required.filter((n) => !get(n));
@@ -131,14 +153,16 @@ function loadNotifications(env: NodeJS.ProcessEnv, dataDir: string, maxSubscript
   const privacyNoticeUrl = monitor?.privacy ? `${monitor.baseUrl}/#/privacy` : env.PRIVACY_NOTICE_URL || undefined;
   if (privacyNoticeUrl && !/^https?:\/\//.test(privacyNoticeUrl)) throw new Error('PRIVACY_NOTICE_URL must be an http(s) URL');
   let mail: NotificationsConfig['mail'];
-  if (env.SMTP_URL) {
-    const url = URL.canParse(env.SMTP_URL) ? new URL(env.SMTP_URL) : undefined;
-    const urlOk = !!url?.hostname && /^smtps?:$/.test(url.protocol);
+  if (mailWanted(env)) {
+    let by: MailWay | undefined;
+    try {
+      by = loadMailWay(env);
+    } catch (err) {
+      problems.push(`E-mail is not offered: ${(err as Error).message}`);
+    }
     const fromOk = /^(?:[^<>"]*<[^\s<>@"]+@[^\s<>@"]+>|[^\s<>@"]+@[^\s<>@"]+)$/.test(env.MAIL_FROM ?? '');
-    if (urlOk && fromOk && privacyNoticeUrl) mail = { smtpUrl: env.SMTP_URL, from: env.MAIL_FROM!, privacyNoticeUrl };
-    // Without the value: it has the password in it.
-    if (!urlOk) problems.push('E-mail is not offered: SMTP_URL must be smtp://user:password@host:587 or smtps://…:465, without quotes, and with special characters in user and password percent-encoded');
-    if (!fromOk) problems.push('E-mail is not offered: SMTP_URL needs MAIL_FROM, an address or "Name <address>" (without the quotes)');
+    if (by && fromOk && privacyNoticeUrl) mail = { by, from: env.MAIL_FROM!, privacyNoticeUrl };
+    if (!fromOk) problems.push('E-mail is not offered: it needs MAIL_FROM, an address or "Name <address>" (without the quotes)');
     if (!privacyNoticeUrl) problems.push('E-mail is not offered: it needs a privacy notice, PRIVACY_OPERATOR and the others for the page of the monitor or PRIVACY_NOTICE_URL');
   }
   return { dataDir: dir, maxSubscriptions, mail, privacyNoticeUrl };

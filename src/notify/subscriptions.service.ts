@@ -9,6 +9,7 @@ import { SignerService } from '../crypto/signer.service';
 import { EventLogService } from '../log/event-log.service';
 import { AttestationFilter, matchesFilter } from './attestation-filter.dto';
 import { AttestationRequestsService } from './attestation-requests.service';
+import { mailProblem } from './mail-problem';
 import { ConfirmationMail } from './mails';
 import { webhookMessage } from './message';
 import { CreateSubscription } from './subscription.dto';
@@ -154,7 +155,7 @@ export class SubscriptionsService {
     // Not awaited: the time taken would tell that a mail is sent.
     this.mailer
       .send(ConfirmationMail, { to: { address }, data: { subscription: s, known: this.isKnown(s.filter), requestedBy: answer.wrp_count } })
-      .catch((err: { name?: string; code?: unknown }) => this.log.warn(`Confirmation mail for subscription ${s.id} not sent (${err?.name} ${err?.code ?? ''})`));
+      .catch((err: unknown) => this.log.warn(`Confirmation mail for subscription ${s.id} not sent (${mailProblem(err)})`));
     return answer;
   }
 

@@ -146,6 +146,10 @@ export function noticeText(n: PrivacyNotice): Html {
           L(`After at most ${days(n.logDays)}. Once a subscription is deleted, we can no longer link its number to you`, `Nach höchstens ${days(n.logDays)}. Ist ein Abonnement gelöscht, können wir seine Nummer nicht mehr Ihnen zuordnen`),
         ],
         !!n.mail && [L('Delivery logs of the mail provider', 'Versandprotokolle des Mailanbieters'), L(`After at most ${days(n.mail.logDays)}`, `Nach höchstens ${days(n.mail.logDays)}`)],
+        !!n.mail && [
+          L('Address that does not accept our emails, or whose owner reported one as spam', 'Adresse, die unsere E-Mails nicht annimmt oder von der aus eine als Spam gemeldet wurde'),
+          L('The mail provider can keep it on a block list for longer, so that nothing more is sent to it. Write to us if you want it removed.', 'Der Mailanbieter kann sie länger auf einer Sperrliste behalten, damit nichts mehr an sie gesendet wird. Schreiben Sie uns, wenn sie entfernt werden soll.'),
+        ],
       ])}
       <p>${L('Subscriptions are not included in the backups.', 'Die Abonnements sind nicht in den Sicherungskopien enthalten.')}</p>
 

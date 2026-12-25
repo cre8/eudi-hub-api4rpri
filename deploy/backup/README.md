@@ -39,8 +39,8 @@ restic -r rclone:gdrive:eudi-hub-api4rpri-restic -p ~/.config/restic/password sn
 
 The volume `eudi-hub-api4rpri-notify` (subscriptions) is left out on purpose: it holds e-mail
 addresses, which would stay in the backups long after someone unsubscribed. If it is lost, people
-have to subscribe again. The Quadlet units are backed up, and with them the SMTP password in the
-env file (encrypted by restic).
+have to subscribe again. The Quadlet units are backed up, and with them the SMTP password or
+the Cloudflare token in the env file (encrypted by restic).
 
 ## Restore
 
