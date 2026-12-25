@@ -49,6 +49,31 @@ for (const bad of ['monitor.test', 'ftp://monitor.test', 'https://monitor.test/s
   check(`refused: ${bad}`, true);
 }
 
+const privacy = {
+  PRIVACY_OPERATOR: 'Ada Example', PRIVACY_ADDRESS: 'Street 1, 12345 City', PRIVACY_EMAIL: 'privacy@monitor.test', PRIVACY_AUTHORITY: 'Authority', PRIVACY_HOSTING: 'own',
+  PRIVACY_MAIL_PROVIDER: 'Mail Ltd', PRIVACY_MAIL_LOG_DAYS: '31', PRIVACY_TRANSFER: 'To the USA.', PRIVACY_TRANSFER_DE: 'In die USA.', PRIVACY_LOG_DAYS: '30', PRIVACY_ACCESS_LOG_DAYS: '0',
+};
+const withMail = { ...env, ...privacy, NOTIFICATIONS_ENABLED: 'true', NOTIFY_DATA_DIR: path.join(tmp, 'n'), SMTP_URL: 'smtp://127.0.0.1:1', MAIL_FROM: 'n@mirror.test' };
+/** The register runs all the same: a wrong setting leaves out the notice, and the mails that need it. */
+const without = (extra, said) => {
+  const c = loadConfig({ ...withMail, ...extra });
+  return !c.monitor?.privacy && !!c.notifications && !c.notifications.mail && said.test(c.problems[0]) && c.problems.some((p) => p.startsWith('E-mail is not offered'));
+};
+check('complete settings are no problem', loadConfig(withMail).problems.length === 0 && !!loadConfig(withMail).notifications.mail && loadConfig(env).problems.length === 0);
+for (const name of Object.keys(privacy).filter((n) => n !== 'PRIVACY_AUTHORITY')) check(`no privacy notice without ${name}`, without({ [name]: '' }, new RegExp(`also needs ${name}$`)));
+check('... without a monitor', without({ MONITOR_URL: '' }, /needs MONITOR_URL/));
+check('... with something else than days', without({ PRIVACY_LOG_DAYS: 'a month' }, /PRIVACY_LOG_DAYS must be/));
+check('... with something else than an address for mails', without({ PRIVACY_EMAIL: 'ada' }, /PRIVACY_EMAIL must be/));
+for (const [name, value] of [['SMTP_URL', '"smtp://127.0.0.1:1"'], ['SMTP_URL', 'smtps://user:secret/#1@mail.example:465'], ['SMTP_URL', 'mail.example'], ['SMTP_URL', 'https://mail.example'], ['MAIL_FROM', 'nobody'], ['MAIL_FROM', '"Name <n@mirror.test>"']]) {
+  const c = loadConfig({ ...withMail, [name]: value });
+  check(`no mails with ${name}=${value}`, !c.notifications.mail && c.problems.length === 1 && c.problems[0].includes(name) && !c.problems[0].includes('secret'));
+}
+check('a sender with a name', loadConfig({ ...withMail, MAIL_FROM: 'EUDI Hub Monitor <n@mirror.test>' }).problems.length === 0);
+check('a notice somewhere else does for mails', loadConfig({ ...withMail, PRIVACY_EMAIL: '', PRIVACY_NOTICE_URL: 'https://x.example' }).notifications.mail.privacyNoticeUrl === 'https://x.example');
+check('the page comes before a notice somewhere else', loadConfig({ ...withMail, PRIVACY_NOTICE_URL: 'https://x.example' }).notifications.mail.privacyNoticeUrl === 'https://monitor.test/#/privacy');
+const lean = loadConfig({ ...env, ...privacy, PRIVACY_MAIL_PROVIDER: '', PRIVACY_MAIL_LOG_DAYS: '', PRIVACY_TRANSFER: 'none', PRIVACY_TRANSFER_DE: '', PRIVACY_HOSTING: 'Host, Germany', PRIVACY_ACCESS_LOG_DAYS: '7' });
+same('a notice without mails', [lean.monitor.privacy.mail, lean.monitor.privacy.transfer, lean.monitor.privacy.hosting, lean.monitor.privacy.accessLogDays], [null, null, 'Host, Germany', 7]);
+
 const start = async (cfg, mails) => {
   const app = mails
     ? (await Test.createTestingModule({ imports: [AppModule.register(cfg)] }).overrideProvider(MailTransport).useValue(mails).compile()).createNestApplication()
@@ -115,17 +140,24 @@ try {
 
   // ---- Links for people lead to this host name
   const json = (r) => JSON.parse(r.body.toString());
-  same('links', json(await get('/api/vocabulary')).data.links, { requestsFeed: 'https://monitor.test/api/attestation-requests.atom', subscribe: null, searchCsv: 'https://monitor.test/api/search.csv' });
+  same('links', json(await get('/api/vocabulary')).data.links, { requestsFeed: 'https://monitor.test/api/attestation-requests.atom', subscribe: null, searchCsv: 'https://monitor.test/api/search.csv', privacy: null });
+  same('no privacy notice without the settings', (await get('/api/privacy')).status, 404);
   const atom = (await get('/x/attestation-requests.atom?identifier=x', { host: 'mirror.test' })).body.toString();
   check('... also in the feed at its former address', atom.includes('rel="self" href="https://monitor.test/api/attestation-requests.atom?identifier=x"') && atom.includes('href="https://monitor.test/"'), atom);
 
   // ---- Notifications
   const mails = new InMemoryMailTransport();
-  const on = await start(loadConfig({ ...env, DATA_DIR: path.join(tmp, 'on'), NOTIFY_DATA_DIR: path.join(tmp, 'notify'), NOTIFICATIONS_ENABLED: 'true', SMTP_URL: 'smtp://127.0.0.1:1', MAIL_FROM: 'Register <notify@mirror.test>', PRIVACY_NOTICE_URL: 'https://mirror.test/privacy' }), mails);
+  const on = await start(loadConfig({ ...env, DATA_DIR: path.join(tmp, 'on'), NOTIFY_DATA_DIR: path.join(tmp, 'notify'), NOTIFICATIONS_ENABLED: 'true', SMTP_URL: 'smtp://127.0.0.1:1', MAIL_FROM: 'Register <notify@mirror.test>', ...privacy }), mails);
   await ready(on);
   const ask = (method, p, { json: body, token, host } = {}) => get(`/api/subscriptions${p}`, { at: on, method, ...(host ? { host } : {}), ...(body ? { body: JSON.stringify(body), 'content-type': 'application/json' } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) });
   same('the page to subscribe', json(await get('/api/vocabulary', { at: on })).data.links.subscribe, 'https://monitor.test/#/notify');
-  same('what is offered', json(await ask('GET', '')).channels, ['webhook', 'email']);
+  same('what is offered', json(await ask('GET', '')), { channels: ['webhook', 'email'], privacy_notice_url: 'https://monitor.test/#/privacy' });
+  same('the privacy notice is linked', json(await get('/api/vocabulary', { at: on })).data.links.privacy, 'https://monitor.test/#/privacy');
+  same('... and has what the operator says', json(await get('/api/privacy', { at: on })), {
+    operator: 'Ada Example', address: 'Street 1, 12345 City', email: 'privacy@monitor.test', officer: null, authority: 'Authority', hosting: null,
+    mail: { provider: 'Mail Ltd', logDays: 31 }, transfer: { en: 'To the USA.', de: 'In die USA.' }, logDays: 30, accessLogDays: null,
+  });
+  check('... only on the host name of the site', (await get('/api/privacy', { at: on, host: 'mirror.test' })).status === 404);
   check('not under /api of the service', (await ask('GET', '', { host: 'mirror.test' })).status === 404);
   const bad = await ask('POST', '', { json: { channel: 'email', email: 'nobody', filter: { identifier: 'x' } } });
   check('an error with a message', bad.status === 400 && typeof json(bad).message === 'string');
@@ -133,6 +165,7 @@ try {
   for (let i = 0; !mails.mails.length && i < 100; i++) await new Promise((r) => setTimeout(r, 20));
   const link = (mail, purpose) => mail.links.map((l) => new RegExp(`^https://monitor\\.test/#/${purpose}/([^/?]+)\\?token=(.+)$`).exec(l)).find(Boolean) ?? [];
   const [, id, token] = link(mails.mails[0], 'confirm');
+  check('... and names the privacy notice', mails.mails[0].links.includes('https://monitor.test/#/privacy'));
   check('the mail leads to the monitor', !!token && !mails.mails[0].raw.includes('/ui#'), mails.mails[0].text);
   check('confirmed', (await ask('POST', `/${id}/confirm`, { token: decodeURIComponent(token) })).status === 200);
   hub.publish([wrp(1, [use('u1', [sd(PID)])]), wrp(2, [use('u2', [sd(PID, ['family_name'])]), use('u3', [sd('urn:new')])])]);
@@ -147,6 +180,8 @@ try {
   check('unsubscribed', (await ask('POST', `/${unId}/unsubscribe`, { token: decodeURIComponent(unToken) })).status === 204 && (await ask('POST', `/${unId}/unsubscribe`, { token: decodeURIComponent(unToken) })).status === 404);
   same('methods', await Promise.all([['PUT', ''], ['DELETE', ''], ['POST', '/x/y'], ['GET', '/x']].map(async ([m, p]) => (await ask(m, p)).status)), [405, 404, 405, 404]);
   check('other websites cannot subscribe their visitors', !(await get('/api/subscriptions', { at: on, method: 'OPTIONS', origin: 'https://other.example', 'access-control-request-method': 'POST' })).headers['access-control-allow-origin']);
+  const { SubscriptionsService } = require('../dist/notify/subscriptions.service.js');
+  same('addresses are not kept in memory longer than they count', [0, 25].map((h) => on.get(SubscriptionsService).forgetOld(Date.now() + h * 3_600_000)), [1, 0]);
   await on.close();
 
   // ---- Host names

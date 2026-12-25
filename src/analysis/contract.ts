@@ -112,6 +112,28 @@ export interface ServiceLinks {
   subscribe: string | null;
   /** The search as a table; takes the filters of /x/search and `lang`. */
   searchCsv: string;
+  /** The privacy notice; null when the operator has given none. */
+  privacy: string | null;
+}
+
+/** What only the operator can say in the monitor's privacy notice (/api/privacy on its host name, not under /x). */
+export interface PrivacyNotice {
+  operator: string;
+  address: string;
+  email: string;
+  /** Contact of the data protection officer. */
+  officer: string | null;
+  /** The supervisory authority responsible for the operator. */
+  authority: string | null;
+  /** Null: a server of the operator's own. */
+  hosting: string | null;
+  /** Null: no e-mails are sent. */
+  mail: { provider: string; logDays: number } | null;
+  /** Null: no provider processes data outside the EU/EEA. */
+  transfer: { en: string; de: string } | null;
+  logDays: number;
+  /** Null: there are no access logs. */
+  accessLogDays: number | null;
 }
 
 export interface Vocabulary {

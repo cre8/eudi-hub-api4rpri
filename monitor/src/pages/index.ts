@@ -7,6 +7,7 @@ import { linksPage } from './links.ts';
 import { confirmPage, notifyPage, unsubscribePage, webhookPage } from './notify.ts';
 import { overviewPage } from './overview.ts';
 import type { PageModule } from './page.ts';
+import { privacyPage } from './privacy.ts';
 import { qualityPage } from './quality.ts';
 import { rpPage } from './rp.ts';
 import { searchPage } from './search.ts';
@@ -26,6 +27,7 @@ const PAGES: Record<string, PageModule<unknown>> = {
   quality: qualityPage,
   notify: notifyPage,
   webhook: webhookPage,
+  privacy: privacyPage,
   // The links in mails lead to these two.
   confirm: confirmPage,
   unsubscribe: unsubscribePage,

@@ -1,5 +1,6 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { Mailer } from '@nestjs/mail';
+import { Interval } from '@nestjs/schedule';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { ApiError } from '../common/api-error';
 import { jcs } from '../common/util';
@@ -25,9 +26,18 @@ class Limit {
     private readonly period: number,
   ) {}
 
+  /** The keys are addresses: they are not kept longer than they count. */
+  forget(now = Date.now()): void {
+    for (const [k, times] of this.uses) if (times[times.length - 1] <= now - this.period) this.uses.delete(k);
+  }
+
+  get size(): number {
+    return this.uses.size;
+  }
+
   take(key: string): boolean {
+    this.forget();
     const from = Date.now() - this.period;
-    for (const [k, times] of this.uses) if (times[times.length - 1] <= from) this.uses.delete(k);
     const times = (this.uses.get(key) ?? []).filter((t) => t > from);
     if (times.length >= this.max) return false;
     this.uses.set(key, [...times, Date.now()]);
@@ -65,6 +75,14 @@ export class SubscriptionsService {
     private readonly webhooks: WebhookClient,
     @Optional() private readonly mailer?: Mailer,
   ) {}
+
+  /** The privacy notice says when these are deleted. Returns how many keys are left. */
+  @Interval(10 * 60_000)
+  forgetOld(now = Date.now()): number {
+    this.mailsPerAddress.forget(now);
+    this.callsPerHost.forget(now);
+    return this.mailsPerAddress.size + this.callsPerHost.size;
+  }
 
   private create(channel: Subscription['channel'], target: string, filter: AttestationFilter, state: Subscription['state']): Subscription {
     const now = new Date().toISOString();

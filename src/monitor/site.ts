@@ -64,7 +64,7 @@ const hostOf = (req: Request): string => (req.headers.host ?? '').replace(/:\d+$
  * Serves the EUDI Hub Monitor (monitor/) on its own host name, with the analysis under /api.
  * Requests for any other host name are not touched, and the API4RPRI is not on this one.
  */
-export function monitorSite({ hostname, dir }: MonitorConfig, withSubscriptions = false): RequestHandler {
+export function monitorSite({ hostname, dir, privacy }: MonitorConfig, withSubscriptions = false): RequestHandler {
   const files = readSite(dir);
   const notFound = files.get('/404.html');
 
@@ -84,6 +84,10 @@ export function monitorSite({ hostname, dir }: MonitorConfig, withSubscriptions 
     if (api) {
       req.url = `/x/${api[1]}`;
       return next();
+    }
+    if (req.path === '/api/privacy' && privacy) {
+      res.set('Cache-Control', 'public, max-age=300').json(privacy);
+      return;
     }
     if (req.path.startsWith('/api/')) {
       res.status(404).set('Cache-Control', 'no-store').json({ error: 'not_found', message: 'There is no such resource' });

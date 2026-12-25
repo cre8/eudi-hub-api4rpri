@@ -9,7 +9,7 @@ const field = (key: string, group: FieldInfo['group'], en?: string, de?: string,
 };
 
 const v = new Vocabulary({
-  links: { requestsFeed: '', subscribe: null, searchCsv: '' },
+  links: { requestsFeed: '', subscribe: null, privacy: null, searchCsv: '' },
   families: [
     { id: 'pid', label: { en: 'PID', de: 'PID' }, description: { en: 'From the ID card', de: 'Aus dem Ausweis' }, types: ['urn:eudi:pid:1'] },
     { id: 'mdl', label: { en: 'Mobile driving licence', de: 'Mobiler Führerschein' }, description: { en: 'ISO' }, types: [] },

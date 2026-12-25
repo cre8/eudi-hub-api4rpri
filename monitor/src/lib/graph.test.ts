@@ -59,7 +59,7 @@ test('the column heads count the parties that are left out as well, and lead to 
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => 'en' } });
   t.after(() => (before ? Object.defineProperty(globalThis, 'localStorage', before) : Reflect.deleteProperty(globalThis, 'localStorage')));
 
-  const names = new Vocabulary({ links: { requestsFeed: '', subscribe: null, searchCsv: '' }, families: [], fields: [], fieldNames: {}, categories: [], qualityRules: [], claimAliases: {} });
+  const names = new Vocabulary({ links: { requestsFeed: '', subscribe: null, privacy: null, searchCsv: '' }, families: [], fields: [], fieldNames: {}, categories: [], qualityRules: [], claimAliases: {} });
   const stats = statsOf(party('shop', [], ['pid']), party('uni', ['student-id'], ['pid']));
   const heads = (hidden: number, verifiers: number, issuers: number) => {
     const roles = [

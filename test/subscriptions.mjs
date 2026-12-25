@@ -284,7 +284,7 @@ check('described in the OpenAPI document', ['', '/{id}', '/{id}/confirm', '/{id}
 // ---- configuration
 const throws = (extra) => { try { loadConfig({ ...env, ...extra }); return false; } catch { return true; } };
 check('subscriptions cannot be in the directory that is backed up', throws({ NOTIFY_DATA_DIR: path.join(env.DATA_DIR, 'n') }));
-check('e-mail needs a sender and a privacy notice', throws({ MAIL_FROM: '' }) && throws({ PRIVACY_NOTICE_URL: '' }) && !loadConfig({ ...env, SMTP_URL: '' }).notifications.mail && !loadConfig({ ...env, NOTIFICATIONS_ENABLED: '' }).notifications);
+check('e-mail needs a sender and a privacy notice', [{ MAIL_FROM: '' }, { PRIVACY_NOTICE_URL: '' }].every((e) => { const c = loadConfig({ ...env, ...e }); return c.notifications && !c.notifications.mail && c.problems.length === 1 && c.problems[0].startsWith('E-mail is not offered'); }) && !loadConfig({ ...env, SMTP_URL: '' }).notifications.mail && !loadConfig({ ...env, NOTIFICATIONS_ENABLED: '' }).notifications);
 
 // ---- the real SMTP transport
 const smtp = { data: '', rcpt: [] };

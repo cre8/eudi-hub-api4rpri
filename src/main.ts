@@ -11,7 +11,9 @@ async function bootstrap(): Promise<void> {
   const app = await NestFactory.create<NestExpressApplication>(AppModule.register(cfg));
   configureApp(app, cfg);
   await app.listen(cfg.port);
-  new Logger('bootstrap').log(`API4RPRI listening on ${cfg.port}, public base URL ${cfg.publicBaseUrl}${cfg.monitor ? `, monitor on ${cfg.monitor.hostname}` : ''}`);
+  const log = new Logger('bootstrap');
+  for (const problem of cfg.problems) log.error(problem);
+  log.log(`API4RPRI listening on ${cfg.port}, public base URL ${cfg.publicBaseUrl}${cfg.monitor ? `, monitor on ${cfg.monitor.hostname}` : ''}`);
 }
 
 void bootstrap();

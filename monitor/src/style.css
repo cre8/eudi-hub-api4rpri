@@ -1745,6 +1745,27 @@ details > summary {
 }
 
 /* Tablets and small laptops: the navigation gets its own row. In German the one-row head needs about 1480px. */
+/* Running text: the privacy notice. */
+.prose {
+  max-width: 48rem;
+}
+
+.prose section + section {
+  margin-top: 2.25rem;
+}
+
+.prose h3 {
+  margin-top: 1.5rem;
+}
+
+.prose li + li {
+  margin-top: 0.4rem;
+}
+
+.prose tbody th {
+  text-align: left;
+}
+
 @media (max-width: 1520px) {
   .site-head {
     flex-wrap: wrap;

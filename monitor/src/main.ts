@@ -125,9 +125,11 @@ function renderState(): void {
 
   const api = html`<a href="${API}" target="_blank" rel="noopener noreferrer">${L('EUDI Hub transparency API', 'Transparenz-API des EUDI Hub')}</a>`;
   const docs = html`<a href="${DOCS}" target="_blank" rel="noopener noreferrer">${L('API documentation', 'API-Dokumentation')}</a>`;
+  const privacy = vocabulary?.links.privacy;
+  const notes = privacy ? html` <a href="${privacy}">${L('Privacy notice', 'Datenschutzhinweise')}</a>` : '';
   footer.innerHTML = LH(
-    html`${meta ? `Register state ${synced} · changes recorded since ${date(meta.historySince)} · source` : 'Source'}: ${api} (live register, not the sandbox; ${docs}). Not an official EUDI Hub service.`,
-    html`${meta ? `Registerstand ${synced} · Änderungen aufgezeichnet seit ${date(meta.historySince)} · Quelle` : 'Quelle'}: ${api} (Live-Register, nicht die Sandbox; ${docs}). Kein offizieller Dienst des EUDI Hub.`,
+    html`${meta ? `Register state ${synced} · changes recorded since ${date(meta.historySince)} · source` : 'Source'}: ${api} (live register, not the sandbox; ${docs}). Not an official EUDI Hub service.${notes}`,
+    html`${meta ? `Registerstand ${synced} · Änderungen aufgezeichnet seit ${date(meta.historySince)} · Quelle` : 'Quelle'}: ${api} (Live-Register, nicht die Sandbox; ${docs}). Kein offizieller Dienst des EUDI Hub.${notes}`,
   ).toString();
 
   const text =
