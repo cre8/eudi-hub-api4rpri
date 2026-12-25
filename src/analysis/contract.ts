@@ -104,13 +104,13 @@ export interface FieldInfo {
   parts?: string[];
 }
 
-/** Resources of this service that are for people, as absolute URLs. */
+/** Resources of this service that are for people, as absolute URLs: on the monitor's host name if there is one. */
 export interface ServiceLinks {
   /** Atom feed of new attestation requests; takes `identifier` (a wrpId) and `credentialMeta` (a type, repeatable). */
   requestsFeed: string;
-  /** The form to be notified about them; takes `identifier`, `type` (repeatable) and `lang`. Null while notifications are off. */
+  /** The form to be notified about them; takes `identifier` and `type` (repeatable). Null while notifications are off. */
   subscribe: string | null;
-  /** /x/search.csv */
+  /** The search as a table; takes the filters of /x/search and `lang`. */
   searchCsv: string;
 }
 

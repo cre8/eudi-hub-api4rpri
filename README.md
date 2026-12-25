@@ -110,7 +110,7 @@ The event log is written so that a crash, a kill or a full disk never leaves it 
 | `HUB_BASE_URL` | `https://api.eudi-hub.gov.de/transparency` | Source |
 | `SYNC_INTERVAL_MS` | `3600000` | Polling interval (the hub publishes a new snapshot about every two hours; ETag makes polls in between cheap) |
 | `HEALTH_MAX_SYNC_AGE_HOURS` | `6` | `/health` answers 503 when the last successful sync is older than this (and than three polling intervals) |
-| `MONITOR_URL` | – | Where the [monitor](monitor/README.md) is, e.g. `https://monitor.eudi-wallet.dev`. Requests for this host name get the site and nothing else of the service; the proxy must pass the `Host` header on. Empty: no site |
+| `MONITOR_URL` | – | Where the [monitor](monitor/README.md) is, e.g. `https://monitor.eudi-wallet.dev`. Requests for this host name get the site, and under `/api` what it uses of `/x`, and nothing else of the service; the proxy must pass the `Host` header on. What is for people leads there: the feed of new requests, the CSV download, the page for notifications and the links in mails. Empty: no site, and those links lead to `/ui` and `/x` |
 | `DATA_DIR` | `./data` | Event log (`events.jsonl`), log identity, sync state, keys |
 | `REGISTRAR_ID`, `REGISTER_COUNTRY` | `DE-EUDI-HUB-MIRROR`, `DE` | Discovery document. As a mirror, do not use the hub's own identifier |
 | `MIRROR_OPERATOR` | – | Who runs the mirror, shown in `x_mirror.operator` |
@@ -217,7 +217,7 @@ How the hub data gets there:
 
 With `NOTIFICATIONS_ENABLED=true`, people and systems can subscribe to new attestation requests, by webhook or by e-mail. The filter is the one of the feed. Design and decisions: [docs/proposals/notifications.md](docs/proposals/notifications.md).
 
-People use "Notify me" in `/ui`, or on the pages of the [monitor](monitor/README.md), which open that form with the party or the credential filled in (`/ui#/subscribe?identifier=…&type=…&lang=de`). The form is in English and German, the mails are in English. For a webhook:
+People use the page "Notifications" of the [monitor](monitor/README.md). The buttons "Notify me" there open it with the party or the credential filled in (`/#/notify?party=…&type=…`). It is in English and German, the mails are in English, and their links lead to the monitor too. A webhook can be checked and deleted there with its ID and token. `/ui` has a form of its own (`/ui#/subscribe?identifier=…&type=…&lang=de`), which is the one in use without `MONITOR_URL`; links from mails sent before keep working. Only the one-click unsubscribe of mail programs always goes to `PUBLIC_BASE_URL`. For a webhook by API:
 
 ```bash
 curl https://registrar.eudi-wallet.dev/x/subscriptions -H 'Content-Type: application/json' \

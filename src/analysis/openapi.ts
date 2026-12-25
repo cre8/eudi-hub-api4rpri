@@ -117,7 +117,7 @@ const VOCABULARY = obj({
   links: described(
     obj({
       requestsFeed: described(str, 'Atom feed of new attestation requests.'),
-      subscribe: described(nullable, 'Form to be notified about them, with the parameters identifier, type (repeatable) and lang; null while notifications are off.'),
+      subscribe: described(nullable, 'Form to be notified about them, with the parameters identifier and type (repeatable); null while notifications are off.'),
       searchCsv: str,
     }),
     'Resources for people, as absolute URLs.',

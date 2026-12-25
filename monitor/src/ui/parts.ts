@@ -101,20 +101,29 @@ export function pageHeader(title: string, intro?: string | Html, extra?: Html): 
   return html`<header class="page-head"><h1 tabindex="-1">${title}</h1>${intro ? html`<p class="lead">${intro}</p>` : ''}${extra ?? ''}</header>`;
 }
 
-/** The mirror's form and feed take at most this many types. */
-const MAX_TYPES = 20;
+/** A subscription and the feed take at most this many types. */
+export const MAX_TYPES = 20;
 
-/**
- * Ways to hear about new requests for credentials: the mirror's sign-up form, while it offers one,
- * and its feed. For one party, for the types of one credential, or for everything.
- */
-export function notifyLinks(v: Vocabulary, label: string, { identifier, types = [] }: { identifier?: string; types?: string[] } = {}): Html {
-  const about = (type: string) => [...(identifier ? [['identifier', identifier]] : []), ...types.slice(0, MAX_TYPES).map((t) => [type, t])];
-  const feed = new URLSearchParams(about('credentialMeta')).toString();
-  const { subscribe, requestsFeed } = v.links;
+/** What to hear about: one party, the types of a credential, or without both everything. */
+export interface About {
+  /** Its page here, and its identifier in the feed. */
+  party?: { id: string; wrpId: string } | undefined;
+  identifier?: string | undefined;
+  types?: string[] | undefined;
+}
+
+const paramsOf = (pairs: string[][]): string => (pairs.length ? `?${new URLSearchParams(pairs).toString()}` : '');
+const typeParams = (name: string, types: string[] = []): string[][] => types.slice(0, MAX_TYPES).map((t) => [name, t]);
+
+export function requestsFeedHref(v: Vocabulary, { party, identifier = party?.wrpId, types }: About = {}): string {
+  return `${v.links.requestsFeed}${paramsOf([...(identifier ? [['identifier', identifier]] : []), ...typeParams('credentialMeta', types)])}`;
+}
+
+/** Ways to hear about new requests for credentials: the page to subscribe, while that is offered, and the feed. */
+export function notifyLinks(v: Vocabulary, label: string, about: About = {}): Html {
   return html`<p class="actions">${
-    subscribe ? html`<a class="button" href="${subscribe}?${new URLSearchParams([...about('type'), ['lang', v.lang]]).toString()}" target="_blank" rel="noopener">${label}</a> ` : ''
-  }<a href="${requestsFeed}${feed ? `?${feed}` : ''}" type="application/atom+xml">${L('Feed of new requests (Atom)', 'Feed neuer Anfragen (Atom)')}</a></p>`;
+    v.links.subscribe ? html`<a class="button" href="#/notify${paramsOf([...(about.party ? [['party', about.party.id], ['identifier', about.party.wrpId]] : []), ...typeParams('type', about.types)])}">${label}</a> ` : ''
+  }<a href="${requestsFeedHref(v, about)}" type="application/atom+xml">${L('Feed of new requests (Atom)', 'Feed neuer Anfragen (Atom)')}</a></p>`;
 }
 
 export function notFound(what: string): Html {

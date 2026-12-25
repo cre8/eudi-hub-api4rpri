@@ -67,7 +67,7 @@ function page(v: Vocabulary, [{ data: results, meta }, { data: options }]: Answe
     <div class="results">${results.items.map((hit) => resultCard(v, hit, p))}</div>${moreButton('hits', results, meta.state)}`;
 }
 
-/** All results as a file, one line per intended use. It comes from the mirror itself. */
+/** All results as a file, one line per intended use. */
 function csvHref(v: Vocabulary, p: SearchFilters): string {
   const filters = SEARCH_FILTERS.flatMap((k): [string, string][] => (p[k]?.trim() ? [[k, p[k]!.trim()]] : []));
   return `${v.links.searchCsv}?${new URLSearchParams([...filters, ['lang', v.lang]]).toString()}`;

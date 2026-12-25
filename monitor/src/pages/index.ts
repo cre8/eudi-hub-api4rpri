@@ -4,6 +4,7 @@ import { credentialPage, credentialsPage } from './credentials.ts';
 import { ecosystemPage } from './ecosystem.ts';
 import { fieldPage, fieldsPage } from './fields.ts';
 import { linksPage } from './links.ts';
+import { confirmPage, notifyPage, unsubscribePage, webhookPage } from './notify.ts';
 import { overviewPage } from './overview.ts';
 import type { PageModule } from './page.ts';
 import { qualityPage } from './quality.ts';
@@ -23,6 +24,11 @@ const PAGES: Record<string, PageModule<unknown>> = {
   ecosystem: ecosystemPage,
   changes: changesPage,
   quality: qualityPage,
+  notify: notifyPage,
+  webhook: webhookPage,
+  // The links in mails lead to these two.
+  confirm: confirmPage,
+  unsubscribe: unsubscribePage,
 };
 
 const unknownPage: PageModule<null> = {

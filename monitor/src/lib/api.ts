@@ -27,6 +27,8 @@ const KEEP_MS = 60_000;
 /** Typing in the search makes many answers, and nobody goes back to all of them. */
 const KEEP_MAX = 100;
 const TIMEOUT_MS = 20_000;
+/** The service asks a new webhook before it answers, for up to ten seconds. */
+const SEND_TIMEOUT_MS = 30_000;
 /** With every new version the service restarts, and for some seconds only the proxy before it answers. */
 export const RETRY = {
   delaysMs: [1000, 3000, 5000],
@@ -53,12 +55,12 @@ export interface Slice {
 
 type Params = Record<string, string | number | undefined>;
 
-const kept = new Map<string, { answer: Promise<Answer<unknown>>; until: number }>();
+const kept = new Map<string, { answer: Promise<unknown>; until: number }>();
 
 /** The proxy says "not found" too while the service is away, but not as JSON. */
 const isAway = (res: Response): boolean => (res.status >= 502 && res.status <= 504) || (res.status === 404 && !/^application\/json\b/i.test(res.headers.get('content-type') ?? ''));
 
-async function request(url: string, fresh: boolean, attempt = 0, wasLate = false): Promise<Answer<unknown>> {
+async function request(url: string, fresh: boolean, attempt = 0, wasLate = false): Promise<unknown> {
   const abort = new AbortController();
   const timeout = setTimeout(() => abort.abort(), TIMEOUT_MS);
   let isLate = false;
@@ -90,24 +92,28 @@ async function request(url: string, fresh: boolean, attempt = 0, wasLate = false
     return request(url, fresh, attempt + 1, wasLate);
   }
   if (!res.ok) throw new ApiError(res.status, `${url} answered ${res.status}`);
-  let answer: Answer<unknown>;
   try {
-    answer = JSON.parse(body) as Answer<unknown>;
+    return JSON.parse(body);
   } catch (err) {
     throw new ApiError(res.status, `${url} did not answer with JSON`, err);
   }
+}
+
+/** An answer of the analysis, in the version this site can read. */
+async function requestAnswer(url: string, fresh: boolean): Promise<Answer<unknown>> {
+  const answer = (await request(url, fresh)) as Answer<unknown>;
   const { apiVersion, apiRevision = 1 } = answer?.meta ?? {};
   if (apiVersion !== API_VERSION || apiRevision < API_REVISION) {
-    throw new ApiError(res.status, `${url} has version ${apiVersion}.${apiRevision} of the API, not ${API_VERSION}.${API_REVISION}`);
+    throw new ApiError(200, `${url} has version ${apiVersion}.${apiRevision} of the API, not ${API_VERSION}.${API_REVISION}`);
   }
   return answer;
 }
 
-function get(url: string, fresh: boolean): Promise<Answer<unknown>> {
+function get<T>(url: string, fresh: boolean, ask: (url: string, fresh: boolean) => Promise<T>): Promise<T> {
   const known = kept.get(url);
-  if (known && !fresh && Date.now() < known.until) return known.answer;
+  if (known && !fresh && Date.now() < known.until) return known.answer as Promise<T>;
   // Until it arrives the request is shared; the minute starts with the answer.
-  const entry = { answer: request(url, fresh), until: Infinity };
+  const entry = { answer: ask(url, fresh), until: Infinity };
   kept.delete(url);
   kept.set(url, entry);
   entry.answer.then(
@@ -133,6 +139,80 @@ export async function orNull<T>(answer: Promise<T>): Promise<T | null> {
   }
 }
 
+/** What a new subscription is for. The names are those of the service. */
+export interface SubscriptionFilter {
+  /** Any identifier of the party. */
+  identifier?: string;
+  /** Technical names of credentials; one of them has to match. */
+  credentialMeta?: string[];
+  /** Only in subscriptions that were not made on this site. */
+  credentialFormat?: string;
+}
+
+export interface Offer {
+  channels: ('webhook' | 'email')[];
+  privacy_notice_url?: string;
+}
+
+export interface Subscribed {
+  filter: SubscriptionFilter;
+  /** Parties it applies to today. */
+  wrp_count: number;
+  /** Only for a webhook: the key to it, which is shown once. */
+  id?: string;
+  token?: string;
+}
+
+export interface Subscription {
+  id: string;
+  channel: 'webhook' | 'email';
+  filter: SubscriptionFilter;
+  state: 'pending' | 'active' | 'paused';
+  created_at: string;
+  last_delivery_at?: string;
+  failure?: { since: string; attempts: number; next_at: string; reason: string };
+}
+
+/** Sent once and never again by itself: the service may have acted on a request whose answer got lost. */
+async function send(method: string, path: string, { body, token }: { body?: unknown; token?: string } = {}): Promise<unknown> {
+  const url = `${ROOT}subscriptions${path}`;
+  let res: Response;
+  let text: string;
+  try {
+    res = await fetch(url, {
+      method,
+      headers: { accept: 'application/json', ...(body ? { 'content-type': 'application/json' } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: body ? JSON.stringify(body) : null,
+      cache: 'no-store',
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+    });
+    text = await res.text();
+  } catch (err) {
+    throw new ApiError(0, `${path} did not answer`, err);
+  }
+  let data: { message?: unknown } | null = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    // Not from the service, but from the proxy before it.
+    throw new ApiError(0, `${method} answered ${res.status}, not as JSON`);
+  }
+  if (!res.ok) throw new ApiError(res.status, typeof data?.message === 'string' ? data.message : `${method} answered ${res.status}`);
+  return data;
+}
+
+const at = (id: string, action = '') => `/${encodeURIComponent(id)}${action}`;
+
+/** Notifications about new requests. All methods throw an ApiError with the message of the service. */
+export const subscriptions = {
+  create: (wanted: { channel: 'webhook' | 'email'; url?: string; email?: string; filter: SubscriptionFilter }) => send('POST', '', { body: wanted }) as Promise<Subscribed>,
+  confirm: (id: string, token: string) => send('POST', at(id, '/confirm'), { token }) as Promise<Subscription>,
+  unsubscribe: (id: string, token: string) => send('POST', at(id, '/unsubscribe'), { token }) as Promise<null>,
+  /** For a webhook, with the token that was shown when it was created. */
+  read: (id: string, token: string) => send('GET', at(id), { token }) as Promise<Subscription>,
+  remove: (id: string, token: string) => send('DELETE', at(id), { token }) as Promise<null>,
+};
+
 /** The resources of the mirror under /x, one method each. All methods throw an ApiError. */
 export class Api {
   private readonly onAnswer: ((answer: Answer<unknown>) => void) | undefined;
@@ -148,7 +228,7 @@ export class Api {
     const query = new URLSearchParams(
       Object.entries(params).flatMap(([k, v]): [string, string][] => (v === undefined || v === '' ? [] : [[k, String(v)]])),
     ).toString();
-    const answer = await get(`${ROOT}${path}${query ? `?${query}` : ''}`, this.fresh);
+    const answer = await get(`${ROOT}${path}${query ? `?${query}` : ''}`, this.fresh, requestAnswer);
     this.onAnswer?.(answer);
     return answer as Answer<T>;
   }
@@ -187,5 +267,7 @@ export class Api {
   changes = ({ topic, kind, month, party }: { topic?: string; kind?: string; month?: string; party?: string }, { offset, limit }: Slice = {}) =>
     this.read<Changes>('changes', { topic, kind, month, party, extended: 'true', offset, limit });
   quality = () => this.read<Quality>('quality');
+  /** What notifications are offered; null while they are turned off. */
+  offer = () => orNull(get(`${ROOT}subscriptions`, this.fresh, request) as Promise<Offer>);
   findings = (rule: string, { offset, limit }: Slice = {}) => this.read<Page<Finding>>('quality/findings', { rule, offset, limit });
 }
