@@ -61,7 +61,7 @@ function partyPage(v: Vocabulary, { data: rp, meta }: Answer<Party>, changes: An
       <span class="badge">${rp.country}</span>
       <span class="badge">${L('Status', 'Status')}: ${statusLabel(rp.status)}</span>
       ${rp.entitlements.map((e) => html`<span class="badge" title="${L('ETSI TS 119 475 entitlement', 'Berechtigung nach ETSI TS 119 475')}">${e.replace(/_/g, ' ')}</span>`)}
-    </p>${notifyLinks(v, L('Notify me when it asks for a new credential', 'Benachrichtigen, wenn ein neuer Nachweis angefragt wird'), { identifier: rp.wrpId })}`,
+    </p>${notifyLinks(v, L('Notify me when it asks for a new credential', 'Benachrichtigen, wenn ein neuer Nachweis angefragt wird'), { party: rp })}`,
     )}
     ${otherLang ? html`<details><summary>${L('Description in German', 'Beschreibung auf Englisch')}</summary><p>${otherLang}</p></details>` : ''}
     <div class="grid-2">
@@ -73,6 +73,7 @@ function partyPage(v: Vocabulary, { data: rp, meta }: Answer<Party>, changes: An
           ${rp.supportUris.length ? html`<dt>${L('Support', 'Support')}</dt><dd>${rp.supportUris.map((u) => extLink(u))}</dd>` : ''}
           ${rp.emails.length ? html`<dt>${L('Email', 'E-Mail')}</dt><dd>${rp.emails.join(', ')}</dd>` : ''}
           ${rp.phones.length ? html`<dt>${L('Phone', 'Telefon')}</dt><dd>${rp.phones.join(', ')}</dd>` : ''}
+          <dt>${L('Identifier', 'Kennung')}</dt><dd><code>${rp.wrpId}</code></dd>
           <dt>${L('Register ID', 'Register-ID')}</dt><dd><code>${rp.id}</code></dd>
         </dl>
       </section>

@@ -11,10 +11,14 @@ import { PID, sd, startHub, use, wrp } from './fake-hub.mjs';
 const require = createRequire(import.meta.url);
 require('reflect-metadata');
 const { Logger } = require('@nestjs/common');
+const { Test } = require('@nestjs/testing');
+const { InMemoryMailTransport, MailTransport } = require('@nestjs/mail');
 const { NestFactory } = require('@nestjs/core');
 const { AppModule } = require('../dist/app.module.js');
 const { configureApp } = require('../dist/bootstrap.js');
 const { loadConfig } = require('../dist/config.js');
+const { SyncService } = require('../dist/sync/sync.service.js');
+const { DeliveryService } = require('../dist/notify/delivery.service.js');
 Logger.overrideLogger(['error']);
 
 let passed = 0;
@@ -45,26 +49,31 @@ for (const bad of ['monitor.test', 'ftp://monitor.test', 'https://monitor.test/s
   check(`refused: ${bad}`, true);
 }
 
-const start = async (cfg) => {
-  const app = await NestFactory.create(AppModule.register(cfg), { logger: false });
+const start = async (cfg, mails) => {
+  const app = mails
+    ? (await Test.createTestingModule({ imports: [AppModule.register(cfg)] }).overrideProvider(MailTransport).useValue(mails).compile()).createNestApplication()
+    : await NestFactory.create(AppModule.register(cfg), { logger: false });
   configureApp(app, cfg);
   await app.listen(0, '127.0.0.1');
   return app;
 };
 const cfg = loadConfig(env);
 const app = await start(cfg);
-const get = (p, { host = 'monitor.test', method = 'GET', at = app, ...headers } = {}) =>
+const get = (p, { host = 'monitor.test', method = 'GET', at = app, body, ...headers } = {}) =>
   new Promise((resolve, reject) => {
     const req = http.request({ port: at.getHttpServer().address().port, host: '127.0.0.1', path: p, method, headers: { host, ...headers } }, (r) => {
       const chunks = [];
       r.on('data', (d) => chunks.push(d)).on('end', () => resolve({ status: r.statusCode, headers: r.headers, body: Buffer.concat(chunks) }));
     });
-    req.on('error', reject).end();
+    req.on('error', reject).end(body);
   });
-for (let i = 0; (await get('/x/vocabulary', { host: 'mirror.test' })).status !== 200; i++) {
-  assert.ok(i < 100, 'the service did not read the register');
-  await new Promise((r) => setTimeout(r, 100));
-}
+const ready = async (at) => {
+  for (let i = 0; (await get('/x/vocabulary', { host: 'mirror.test', at })).status !== 200; i++) {
+    assert.ok(i < 100, 'the service did not read the register');
+    await new Promise((r) => setTimeout(r, 100));
+  }
+};
+await ready(app);
 
 try {
   // ---- Files
@@ -91,18 +100,54 @@ try {
   const missing = await get('/nothing/here');
   check('a page of its own for what is not there', missing.status === 404 && missing.body.toString().includes('Not found') && missing.headers['cache-control'] === 'no-store' && !!missing.headers['content-security-policy']);
   same('no way out of the folder', await Promise.all(['/../package.json', '/%2e%2e/package.json', '/assets/../../package.json', '/..%2fpackage.json', '//index.html', '/assets', '/assets/'].map(async (p) => (await get(p)).status)), Array(7).fill(404));
-  same('other methods are refused', await Promise.all(['POST', 'PUT', 'DELETE', 'OPTIONS'].map(async (method) => (await get('/x/subscriptions', { method })).status)), Array(4).fill(405));
+  same('other methods are refused', await Promise.all(['POST', 'PUT', 'DELETE', 'OPTIONS'].flatMap((method) => ['/x/subscriptions', '/api/subscriptions', '/api/search'].map(async (p) => (await get(p, { method })).status))), Array(12).fill(405));
 
   // ---- The analysis under /api
-  const resources = ['vocabulary', 'stats/overview?extended=true', 'stats/credentials', 'stats/credential?id=pid', 'stats/fields?family=pid', 'stats/field?key=pid%7Cgiven_name', 'stats/combinations', 'stats/ecosystem', 'uses?limit=1&offset=1', 'search?q=wrp&asks=pid', 'search/options', 'changes?extended=true&party=id-1', 'quality', 'quality/findings?rule=x', 'parties/id-1'];
+  const resources = ['vocabulary', 'stats/overview?extended=true', 'stats/credentials', 'stats/credential?id=pid', 'stats/fields?family=pid', 'stats/field?key=pid%7Cgiven_name', 'stats/combinations', 'stats/ecosystem', 'uses?limit=1&offset=1', 'search?q=wrp&asks=pid', 'search/options', 'changes?extended=true&party=id-1', 'quality', 'quality/findings?rule=x', 'parties/id-1', 'search.csv?asks=pid&lang=de', `attestation-requests.atom?credentialMeta=${encodeURIComponent(PID)}`];
   for (const r of resources) {
     const [site, mirror] = [await get(`/api/${r}`), await get(`/x/${r}`, { host: 'mirror.test' })];
     check(`/api/${r}`, site.status === 200 && site.body.equals(mirror.body) && site.headers.etag === mirror.headers.etag, String(site.status));
   }
   const gone = await get('/api/parties/nobody');
   check('a party that is not there: 404 as JSON, which the site tells from that of a proxy', gone.status === 404 && gone.headers['content-type'].startsWith('application/json'));
-  const others = ['/api', '/api/', '/api/subscriptions', '/api/attestation-types', '/api/search.csv', '/api/parties/a/b', '/api/parties/../../status', '/api/vocabulary/', '/x/vocabulary', '/wrp', '/status', '/health', '/ui', '/openapi.json'];
+  const others = ['/api', '/api/', '/api/subscriptions', '/api/subscriptions/x/confirm', '/api/attestation-types', '/api/feed.atom', '/api/export', '/api/parties/a/b', '/api/parties/../../status', '/api/vocabulary/', '/x/vocabulary', '/wrp', '/status', '/health', '/ui', '/openapi.json'];
   same('nothing else of the service is on this host name', await Promise.all(others.map(async (p) => (await get(p)).status)), Array(others.length).fill(404));
+
+  // ---- Links for people lead to this host name
+  const json = (r) => JSON.parse(r.body.toString());
+  same('links', json(await get('/api/vocabulary')).data.links, { requestsFeed: 'https://monitor.test/api/attestation-requests.atom', subscribe: null, searchCsv: 'https://monitor.test/api/search.csv' });
+  const atom = (await get('/x/attestation-requests.atom?identifier=x', { host: 'mirror.test' })).body.toString();
+  check('... also in the feed at its former address', atom.includes('rel="self" href="https://monitor.test/api/attestation-requests.atom?identifier=x"') && atom.includes('href="https://monitor.test/"'), atom);
+
+  // ---- Notifications
+  const mails = new InMemoryMailTransport();
+  const on = await start(loadConfig({ ...env, DATA_DIR: path.join(tmp, 'on'), NOTIFY_DATA_DIR: path.join(tmp, 'notify'), NOTIFICATIONS_ENABLED: 'true', SMTP_URL: 'smtp://127.0.0.1:1', MAIL_FROM: 'Register <notify@mirror.test>', PRIVACY_NOTICE_URL: 'https://mirror.test/privacy' }), mails);
+  await ready(on);
+  const ask = (method, p, { json: body, token, host } = {}) => get(`/api/subscriptions${p}`, { at: on, method, ...(host ? { host } : {}), ...(body ? { body: JSON.stringify(body), 'content-type': 'application/json' } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) });
+  same('the page to subscribe', json(await get('/api/vocabulary', { at: on })).data.links.subscribe, 'https://monitor.test/#/notify');
+  same('what is offered', json(await ask('GET', '')).channels, ['webhook', 'email']);
+  check('not under /api of the service', (await ask('GET', '', { host: 'mirror.test' })).status === 404);
+  const bad = await ask('POST', '', { json: { channel: 'email', email: 'nobody', filter: { identifier: 'x' } } });
+  check('an error with a message', bad.status === 400 && typeof json(bad).message === 'string');
+  check('subscribed', (await ask('POST', '', { json: { channel: 'email', email: 'ada@mail.example', filter: { credentialMeta: ['urn:new'] } } })).status === 202);
+  for (let i = 0; !mails.mails.length && i < 100; i++) await new Promise((r) => setTimeout(r, 20));
+  const link = (mail, purpose) => mail.links.map((l) => new RegExp(`^https://monitor\\.test/#/${purpose}/([^/?]+)\\?token=(.+)$`).exec(l)).find(Boolean) ?? [];
+  const [, id, token] = link(mails.mails[0], 'confirm');
+  check('the mail leads to the monitor', !!token && !mails.mails[0].raw.includes('/ui#'), mails.mails[0].text);
+  check('confirmed', (await ask('POST', `/${id}/confirm`, { token: decodeURIComponent(token) })).status === 200);
+  hub.publish([wrp(1, [use('u1', [sd(PID)])]), wrp(2, [use('u2', [sd(PID, ['family_name'])]), use('u3', [sd('urn:new')])])]);
+  await on.get(SyncService).syncNow();
+  await on.get(DeliveryService).run();
+  const note = mails.mails[1];
+  const [, unId, unToken] = note ? link(note, 'unsubscribe') : [];
+  check('the news does too: party and unsubscribing', !!unToken && note.links.includes('https://monitor.test/#/rp/id-2') && !note.raw.includes('/ui'), note?.text);
+  check('... and mail programs unsubscribe at the service', note.headers['List-Unsubscribe'].startsWith('<http://mirror.test/x/subscriptions/'));
+  const entry = (await get('/api/attestation-requests.atom', { at: on })).body.toString();
+  check('... as do the entries of the feed', entry.includes('href="https://monitor.test/#/rp/id-2"'), entry);
+  check('unsubscribed', (await ask('POST', `/${unId}/unsubscribe`, { token: decodeURIComponent(unToken) })).status === 204 && (await ask('POST', `/${unId}/unsubscribe`, { token: decodeURIComponent(unToken) })).status === 404);
+  same('methods', await Promise.all([['PUT', ''], ['DELETE', ''], ['POST', '/x/y'], ['GET', '/x']].map(async ([m, p]) => (await ask(m, p)).status)), [405, 404, 405, 404]);
+  check('other websites cannot subscribe their visitors', !(await get('/api/subscriptions', { at: on, method: 'OPTIONS', origin: 'https://other.example', 'access-control-request-method': 'POST' })).headers['access-control-allow-origin']);
+  await on.close();
 
   // ---- Host names
   same('the port, the case and a final dot do not matter', await Promise.all(['monitor.test:443', 'MONITOR.test', 'monitor.test.'].map(async (host) => (await get('/', { host })).body.equals(index.body))), [true, true, true]);

@@ -1,6 +1,6 @@
 # Proposal: webhook and e-mail notifications
 
-Status: accepted 2026-12-24, with the suggested answers to the [decisions](#decisions). All three steps are implemented. Where this text and the code differ, the README describes the code.
+Status: accepted 2026-12-24, with the suggested answers to the [decisions](#decisions). All three steps are implemented. Where this text and the code differ, the README describes the code. Since 2026-12-25 the form and the pages behind the links in mails are also in the monitor, which people are led to when `MONITOR_URL` is set.
 
 ## Summary
 

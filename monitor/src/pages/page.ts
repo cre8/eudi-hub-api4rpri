@@ -8,6 +8,8 @@ export interface At {
   section: string;
   id: string;
   params: Record<string, string>;
+  /** The same with every value of a parameter that is there several times. */
+  query: URLSearchParams;
 }
 
 /**
@@ -23,4 +25,14 @@ export interface PageModule<D> {
   render(v: Vocabulary, data: D, at: At): Html;
   /** What the buttons made by moreButton load, by their name. */
   lists?: Record<string, MoreList<unknown>>;
+  /**
+   * For a page with a form that sends something (`<form data-send>`). What is typed and what came of it
+   * are kept in the page's data, so that a language switch draws them again.
+   */
+  form?: {
+    /** After every input. */
+    keep(data: D, form: HTMLFormElement): void;
+    /** The page is drawn again when it is done. `button`: the value of the one that was pressed. */
+    send(data: D, form: HTMLFormElement, button: string): Promise<void>;
+  };
 }

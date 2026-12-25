@@ -3,8 +3,8 @@ import { renderAtom } from '../common/atom';
 import { cmpUtf8 } from '../common/util';
 import { APP_CONFIG, AppConfig } from '../config';
 import { EventLogService } from '../log/event-log.service';
+import { feedUrl, homePage, wrpPage } from '../monitor/links';
 import { AttestationFilter, filterPipe, matchesFilter } from './attestation-filter.dto';
-import { feedUrl, wrpPage } from './message';
 import { AttestationRequest, AttestationRequestsService } from './attestation-requests.service';
 
 const FEED_ENTRIES = 50;
@@ -49,7 +49,7 @@ export class AttestationRequestsController {
   @Header('Cache-Control', 'public, max-age=300')
   feed(@Query(filterPipe) f: AttestationFilter): string {
     const b = this.cfg.publicBaseUrl;
-    const self = feedUrl(b, f);
+    const self = feedUrl(this.cfg, f);
     const query = self.split('?')[1];
     const scope = [
       f.credentialMeta ? `of ${f.credentialMeta.join(', ')}` : '',
@@ -60,7 +60,7 @@ export class AttestationRequestsController {
       title: ['New attestation requests', ...scope].join(' ') + (this.cfg.mirror ? ' (unofficial mirror)' : ''),
       id: `urn:uuid:${this.log.id.log_id}:attestation-requests${query ? `:${query}` : ''}`,
       self,
-      html: `${b}/ui`,
+      html: homePage(this.cfg),
       author: this.cfg.mirrorOperator ?? this.cfg.registrarId,
       entries: this.requests
         .all()
@@ -71,7 +71,7 @@ export class AttestationRequestsController {
           title: `${r.name} requests ${r.type}`,
           id: `urn:uuid:${r.id}`,
           updated: r.publishedAt,
-          html: wrpPage(b, r.wrpId),
+          html: wrpPage(this.cfg, r.wrpId, r.sourceId),
           json: `${b}/certificate-events/${r.eventId}`,
           summary: describe(r),
         })),

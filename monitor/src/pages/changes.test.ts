@@ -42,12 +42,12 @@ test('changed details say what went and what came, as far as the mirror tells', 
   lang = 'en';
 });
 
-test('the form is offered only while the mirror has one; the feed always', () => {
-  const off = String(notifyLinks(vocabulary(), 'Notify me', { identifier: 'DP:DE-1' }));
+test('subscribing is offered only while the service does; the feed always', () => {
+  const off = String(notifyLinks(vocabulary(), 'Notify me', { party: { id: 'p1', wrpId: 'DP:DE-1' } }));
   assert.ok(!off.includes('Notify me'));
   assert.match(off, /href="https:\/\/mirror\.example\/feed\.atom\?identifier=DP%3ADE-1"/);
-  const on = String(notifyLinks(vocabulary(`${M}/ui#/subscribe`), 'Notify me', { types: ['urn:a', 'b&c'] }));
-  assert.match(on, /href="https:\/\/mirror\.example\/ui#\/subscribe\?type=urn%3Aa&amp;type=b%26c&amp;lang=en"/);
-  assert.match(on, /feed\.atom\?credentialMeta=urn%3Aa&amp;credentialMeta=b%26c"/);
+  const on = String(notifyLinks(vocabulary('https://monitor.example/#/notify'), 'Notify me', { party: { id: 'p1', wrpId: 'DP:DE-1' }, types: ['urn:a', 'b&c'] }));
+  assert.match(on, /href="#\/notify\?party=p1&amp;type=urn%3Aa&amp;type=b%26c"/);
+  assert.match(on, /feed\.atom\?identifier=DP%3ADE-1&amp;credentialMeta=urn%3Aa&amp;credentialMeta=b%26c"/);
   assert.match(String(notifyLinks(vocabulary(), '')), /href="https:\/\/mirror\.example\/feed\.atom"/);
 });

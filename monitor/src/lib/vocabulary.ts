@@ -48,6 +48,11 @@ export class Vocabulary {
     return id.startsWith('type:') ? shortType(id.slice('type:'.length)) : id;
   }
 
+  /** All technical names of the credential. */
+  familyTypes(id: string): string[] {
+    return this.familyById.get(id)?.types ?? [];
+  }
+
   familyDescription(id: string, lang: Lang = this.lang): string | undefined {
     const d = this.familyById.get(id)?.description;
     return d?.[lang] ?? d?.en;

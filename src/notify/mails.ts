@@ -1,9 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { Mailable, html } from '@nestjs/mail';
 import { APP_CONFIG, AppConfig } from '../config';
-import { AttestationFilter } from './attestation-filter.dto';
+import { feedUrl, homePage, mailLinkPage, wrpPage } from '../monitor/links';
 import { AttestationRequest } from './attestation-requests.service';
-import { feedUrl, wrpPage } from './message';
 import { Subscription, SubscriptionStore } from './subscription.store';
 
 const MAX_LISTED = 50;
@@ -38,7 +37,7 @@ export class ConfirmationMail implements Mailable<Confirmation> {
   ) {}
 
   render({ subscription: s, known, requestedBy }: Confirmation) {
-    const link = `${this.cfg.publicBaseUrl}/ui#/confirm/${s.id}/${this.store.token(s.id, 'confirm')}`;
+    const link = mailLinkPage(this.cfg, 'confirm', s.id, this.store.token(s.id, 'confirm'));
     const { identifier, credentialMeta, credentialFormat } = s.filter;
     return {
       subject: 'Please confirm your subscription',
@@ -75,7 +74,6 @@ export class NotificationMail implements Mailable<Notification> {
   ) {}
 
   render({ subscription: s, requests }: Notification) {
-    const b = this.cfg.publicBaseUrl;
     const token = this.store.token(s.id, 'unsubscribe');
     const listed = requests.slice(0, MAX_LISTED);
     const [first] = requests;
@@ -84,13 +82,13 @@ export class NotificationMail implements Mailable<Notification> {
       headers: {
         ...AUTOMATIC,
         // One-click unsubscribe of mail programs (RFC 8058)
-        'List-Unsubscribe': `<${b}/x/subscriptions/${s.id}/unsubscribe?token=${token}>`,
+        'List-Unsubscribe': `<${this.cfg.publicBaseUrl}/x/subscriptions/${s.id}/unsubscribe?token=${token}>`,
         'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
       },
       html: html`
         ${listed.map(
           (r) => html`
-            <h3><a href="${wrpPage(b, r.wrpId)}">${line(r.name)}</a>${r.newWrp ? ' (new in the register)' : ''}</h3>
+            <h3><a href="${wrpPage(this.cfg, r.wrpId, r.sourceId)}">${line(r.name)}</a>${r.newWrp ? ' (new in the register)' : ''}</h3>
             <p>newly requests <strong>${line(r.type, 300)}</strong> (${line(r.format)})${r.status === 'active' ? '' : `. Its registration is ${r.status}`}</p>
             <ul>
               ${r.uses.map((u) => {
@@ -99,8 +97,8 @@ export class NotificationMail implements Mailable<Notification> {
               })}
             </ul>`,
         )}
-        ${requests.length > listed.length ? html`<p>and ${requests.length - listed.length} more: <a href="${feedUrl(b, s.filter as AttestationFilter)}">latest requests as a feed</a></p>` : ''}
-        ${footer(this.cfg, html`You subscribed to this at ${b}/ui. <a href="${`${b}/ui#/unsubscribe/${s.id}/${token}`}">Unsubscribe</a>`)}`,
+        ${requests.length > listed.length ? html`<p>and ${requests.length - listed.length} more: <a href="${feedUrl(this.cfg, s.filter)}">latest requests as a feed</a></p>` : ''}
+        ${footer(this.cfg, html`You subscribed to this at ${homePage(this.cfg)}. <a href="${mailLinkPage(this.cfg, 'unsubscribe', s.id, token)}">Unsubscribe</a>`)}`,
     };
   }
 }

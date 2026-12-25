@@ -26,6 +26,7 @@ const nav = () =>
     ['ecosystem', L('Ecosystem', 'Ökosystem')],
     ['changes', L('Changes', 'Änderungen')],
     ['quality', L('Data quality', 'Datenqualität')],
+    ['notify', L('Notifications', 'Benachrichtigungen')],
   ] as const;
 
 const main = document.querySelector<HTMLElement>('#main')!;
@@ -42,6 +43,10 @@ interface View {
   lists?: Record<string, MoreList<unknown>>;
   /** What "Show more" has added since, in that order. */
   brought?: Brought[];
+  /** The page's form, if it sends something. */
+  form?: { keep(form: HTMLFormElement): void; send(form: HTMLFormElement, button: string): Promise<void> } | undefined;
+  /** It is on its way: another click sends nothing. */
+  sending?: boolean;
   title(): string;
   content(): Html;
 }
@@ -71,7 +76,8 @@ const decode = (part: string): string => {
 function parseHash(): At {
   const [p = '', q = ''] = location.hash.replace(/^#\/?/, '').split('?');
   const [section = '', id = ''] = p.split('/').filter(Boolean).map(decode);
-  return { section, id, params: Object.fromEntries(new URLSearchParams(q)) };
+  const query = new URLSearchParams(q);
+  return { section, id, params: Object.fromEntries(query), query };
 }
 
 function noteAnswer(answer: Answer<unknown>): void {
@@ -195,11 +201,37 @@ async function navigate(moved = false): Promise<void> {
     const [v, data] = await Promise.all([loadVocabulary(), page.load(new Api((answer) => answers.push(answer)), at)]);
     if (mine !== latest) return;
     answers.forEach(noteAnswer);
-    show({ at, section: page.section, v, lists: page.lists, title: () => page.title(v, data, at), content: () => page.render(v, data, at) });
+    const { lists, form } = page;
+    show({
+      at, section: page.section, v, lists,
+      title: () => page.title(v, data, at), content: () => page.render(v, data, at),
+      form: form && { keep: (f) => form.keep(data, f), send: (f, button) => form.send(data, f, button) },
+    });
     arrive(path, y);
   } catch (err) {
     if (mine !== latest) return;
     showError(err, at, page.section);
+  }
+}
+
+/** Sends the form of the page and shows what came of it, or what went wrong. */
+async function sendForm(form: HTMLFormElement, button: HTMLButtonElement | null): Promise<void> {
+  const shown = view;
+  if (!shown?.form || shown.sending) return;
+  shown.sending = true;
+  button?.setAttribute('aria-disabled', 'true');
+  try {
+    await shown.form.send(form, button?.value ?? '');
+  } finally {
+    shown.sending = false;
+  }
+  if (view !== shown) return;
+  show(shown, true);
+  const problem = main.querySelector<HTMLElement>('[data-problem]');
+  if (problem) problem.focus();
+  else {
+    window.scrollTo(0, 0);
+    main.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true });
   }
 }
 
@@ -256,6 +288,18 @@ function start(): void {
         (brought) => (shown.brought ??= []).push(brought),
       );
     }
+  });
+  for (const type of ['input', 'change']) {
+    main.addEventListener(type, (e) => {
+      const form = (e.target as HTMLElement).closest<HTMLFormElement>('form[data-send]');
+      if (form) view?.form?.keep(form);
+    });
+  }
+  main.addEventListener('submit', (e) => {
+    const form = (e.target as HTMLElement).closest<HTMLFormElement>('form[data-send]');
+    if (!form) return;
+    e.preventDefault();
+    void sendForm(form, e.submitter as HTMLButtonElement | null);
   });
   // "/" jumps to the search field, as on most search-heavy sites.
   document.addEventListener('keydown', (e) => {

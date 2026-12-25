@@ -24,6 +24,8 @@ export interface AttestationRequest {
   /** The same for the same fact, however often it is derived. */
   id: string;
   wrpId: string;
+  /** Its identifier in the source API. */
+  sourceId?: string;
   /** wrpId and every other identifier the relying party is registered with. */
   identifiers: string[];
   name: string;
@@ -169,6 +171,7 @@ export class AttestationRequestsService {
             r = {
               id: uuidOf(JSON.stringify([this.log.id.log_id, wrpId, c.format, type])),
               wrpId,
+              ...(record.x_source ? { sourceId: record.x_source.id } : {}),
               identifiers: uniq([wrpId, ...record.identifier.flatMap((i) => [i.semanticIdentifier, ...(i.identifier ? [i.identifier] : [])])]),
               name: record.tradeName ?? record.legalPerson?.legalName[0] ?? wrpId,
               status: record.registration_status,

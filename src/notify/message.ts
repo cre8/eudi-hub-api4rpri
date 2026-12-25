@@ -1,23 +1,12 @@
 import { AppConfig } from '../config';
 import { SignerService } from '../crypto/signer.service';
 import { EventLogService } from '../log/event-log.service';
-import { AttestationFilter } from './attestation-filter.dto';
+import { wrpPage } from '../monitor/links';
 import { AttestationRequest } from './attestation-requests.service';
 import { Subscription } from './subscription.store';
 
 export const SIGNATURE_HEADER = 'X-Api4rpri-Signature';
 const SIGNATURE_TYPE = 'api4rpri-notification+json';
-
-/** Address of the feed with the same filter. */
-export function feedUrl(baseUrl: string, f: AttestationFilter): string {
-  const params = new URLSearchParams();
-  if (f.identifier !== undefined) params.append('identifier', f.identifier);
-  for (const t of f.credentialMeta ?? []) params.append('credentialMeta', t);
-  if (f.credentialFormat !== undefined) params.append('credentialFormat', f.credentialFormat);
-  return `${baseUrl}/x/attestation-requests.atom${params.size ? `?${params}` : ''}`;
-}
-
-export const wrpPage = (baseUrl: string, wrpId: string): string => `${baseUrl}/ui#/wrp/${encodeURIComponent(wrpId)}`;
 
 /** A match as sent to webhooks. */
 export function matchJson(cfg: AppConfig, r: AttestationRequest): Record<string, unknown> {
@@ -38,7 +27,7 @@ export function matchJson(cfg: AppConfig, r: AttestationRequest): Record<string,
     event_id: r.eventId,
     sequence_number: r.sequenceNumber,
     published_at: r.publishedAt,
-    links: { wrp: `${b}/wrp/${encodeURIComponent(r.wrpId)}`, event: `${b}/certificate-events/${r.eventId}`, ui: wrpPage(b, r.wrpId) },
+    links: { wrp: `${b}/wrp/${encodeURIComponent(r.wrpId)}`, event: `${b}/certificate-events/${r.eventId}`, ui: wrpPage(cfg, r.wrpId, r.sourceId) },
   };
 }
 

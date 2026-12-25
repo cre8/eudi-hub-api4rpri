@@ -32,7 +32,8 @@ The built site is part of the service's image, so the pages and the answers they
 reads the files when it starts. Files under `/assets` have a hash in their names and stay in the browser's cache; all
 others are asked for again every time. The security headers are in `src/monitor/site.ts`.
 
-On the host name of the site there are the resources of the contract under `/api` and nothing else of the service.
+On the host name of the site there is under `/api` what the pages use, and nothing else of the service: the resources of the
+contract, the CSV download, the feed of new requests and, while notifications are turned on, the subscriptions.
 
 While a new version starts, only the proxy answers for some seconds. The API client then tries again up to three times,
 and once more when there is no answer at all, and `public/reload.js` reloads a page whose script or stylesheet did not arrive. When the server is down, so is the site.
@@ -45,10 +46,14 @@ What belongs to one credential, which field names mean the same, plain field nam
 data quality checks are rules of the service ([`../src/analysis`](../src/analysis)). The data quality page shows them, so readers
 can check what was merged. Nothing has to change here when they do.
 
-### Links to the service
+### Notifications
 
-"Notify me", the feeds and the CSV download lead to the service's own host name; their addresses come with the vocabulary.
-"Notify me" is shown only while notifications are turned on there.
+The page "Notifications" (`src/pages/notify.ts`) subscribes an email address or a webhook to new requests. It is the only part of
+the site that sends something. "Notify me" on other pages opens it filled in and is shown only while notifications are turned on
+in the service; without them the page has just the feed. The links in mails lead to `#/confirm/…` and `#/unsubscribe/…`,
+which act only when the button is pressed, and `#/webhook` checks or deletes a webhook.
+
+The addresses of the feed and the CSV download come with the vocabulary.
 
 ### Old snapshots
 

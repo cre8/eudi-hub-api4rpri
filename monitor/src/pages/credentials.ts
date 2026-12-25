@@ -103,7 +103,7 @@ function credential(v: Vocabulary, { data, meta }: Answer<CredentialStats>): Htm
   const together = data.together.map((x) => ({ ...x, label: v.familyLabel(x.id) }));
 
   return html`
-    ${pageHeader(label, v.familyDescription(id), notifyLinks(v, L('Notify me when another party asks for it', 'Benachrichtigen, wenn ein weiterer Beteiligter ihn anfragt'), { types: data.types.map((t) => t.type) }))}
+    ${pageHeader(label, v.familyDescription(id), notifyLinks(v, L('Notify me when another party asks for it', 'Benachrichtigen, wenn ein weiterer Beteiligter ihn anfragt'), { types: v.familyTypes(id) }))}
     ${statTiles([
       { label: L('Requested by', 'Angefragt von'), value: requestedBy, note: L('relying parties', 'vertrauenden Beteiligten'), href: route('search', { asks: id }) },
       { label: L('Intended uses', 'Beabsichtigte Verwendungen'), value: uses },

@@ -13,6 +13,8 @@ export interface NotificationsConfig {
 
 /** The EUDI Hub Monitor (monitor/), served on a host name of its own. */
 export interface MonitorConfig {
+  /** Without a slash at the end. */
+  baseUrl: string;
   hostname: string;
   /** The built site. */
   dir: string;
@@ -106,7 +108,7 @@ function loadMonitor(env: NodeJS.ProcessEnv, publicBaseUrl: string): MonitorConf
   if (!url || !/^https?:$/.test(url.protocol) || url.pathname !== '/' || url.search || url.hash) throw new Error('MONITOR_URL must be an http(s) URL without a path');
   // The host name alone tells the site from the API.
   if (url.hostname === new URL(publicBaseUrl).hostname) throw new Error('MONITOR_URL must have another host name than PUBLIC_BASE_URL');
-  return { hostname: url.hostname, dir: path.join(__dirname, '..', 'monitor', 'dist') };
+  return { baseUrl: url.origin, hostname: url.hostname, dir: path.join(__dirname, '..', 'monitor', 'dist') };
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {

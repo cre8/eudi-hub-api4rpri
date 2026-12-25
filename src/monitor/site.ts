@@ -25,8 +25,9 @@ const SECURITY_HEADERS = {
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
 };
 
-/** The resources of the analysis (contract.ts), without the rest of what is under /x. */
-const API = /^\/api\/((?:vocabulary|stats\/[a-z]+|uses|search|search\/options|changes|quality|quality\/findings|parties\/[^/]+)(?:\?.*)?)$/;
+/** What the pages use of /x: the analysis (contract.ts), the files and feeds for people, and the subscriptions. */
+const API = /^\/api\/((?:vocabulary|stats\/[a-z]+|uses|search|search\/options|search\.csv|changes|quality|quality\/findings|parties\/[^/]+|attestation-requests\.atom)(?:\?.*)?)$/;
+const SUBSCRIPTIONS = /^\/api\/(subscriptions(?:\/[^/?]+(?:\/(?:confirm|unsubscribe))?)?(?:\?.*)?)$/;
 
 interface SiteFile {
   body: Body;
@@ -63,13 +64,18 @@ const hostOf = (req: Request): string => (req.headers.host ?? '').replace(/:\d+$
  * Serves the EUDI Hub Monitor (monitor/) on its own host name, with the analysis under /api.
  * Requests for any other host name are not touched, and the API4RPRI is not on this one.
  */
-export function monitorSite({ hostname, dir }: MonitorConfig): RequestHandler {
+export function monitorSite({ hostname, dir }: MonitorConfig, withSubscriptions = false): RequestHandler {
   const files = readSite(dir);
   const notFound = files.get('/404.html');
 
   return (req: Request, res: Response, next: NextFunction): void => {
     if (hostOf(req) !== hostname) return next();
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value);
+    const subscriptions = withSubscriptions ? SUBSCRIPTIONS.exec(req.url) : null;
+    if (subscriptions) {
+      req.url = `/x/${subscriptions[1]}`;
+      return next(); // which methods there are is up to that resource
+    }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.status(405).set({ Allow: 'GET, HEAD', 'Cache-Control': 'no-store' }).json({ error: 'method_not_allowed', message: 'Only GET and HEAD' });
       return;
