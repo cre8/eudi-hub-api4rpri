@@ -245,7 +245,7 @@ To turn it on, the server needs the units `eudi-hub-api4rpri-notify.volume` and 
 
 #### Privacy notice
 
-With the settings below the monitor has the page `#/privacy`, in English and German, linked from the footer, the form to subscribe and every mail. It covers visits to the site and the notifications. The text says what the program does; what only the operator knows comes from the settings. If one of them is missing, the service does not start and names it. Write the values without quotes. They are public.
+With the settings below the monitor has the page `#/privacy`, in English and German, linked from the footer, the form to subscribe and every mail. It covers visits to the site and the notifications. The text says what the program does; what only the operator knows comes from the settings. If one of them is missing or wrong, the service starts without the page and without e-mail, and its log names what is missing (`journalctl --user -u eudi-hub-api4rpri`). Write the values without quotes. They are public.
 
 | Variable | Meaning |
 |---|---|

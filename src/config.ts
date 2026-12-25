@@ -80,6 +80,8 @@ export interface AppConfig {
   notifications?: NotificationsConfig;
   /** Undefined: the service has no site. */
   monitor?: MonitorConfig;
+  /** Settings that are wrong or missing, and what is left out because of them. Logged at the start: the register runs without. */
+  problems: string[];
 }
 
 const HUB_URL = 'https://api.eudi-hub.gov.de/transparency';
@@ -88,7 +90,7 @@ function trimSlash(u: string): string {
   return u.replace(/\/+$/, '');
 }
 
-/** The notice must not say anything that the operator has not said: what is missing is an error, never a default. */
+/** The notice must not say anything that the operator has not said: when something is missing there is no notice, never a default. */
 function loadPrivacy(env: NodeJS.ProcessEnv): PrivacyNotice | undefined {
   const names = Object.keys(env).filter((n) => /^PRIVACY_(?!NOTICE_URL$)/.test(n) && env[n]?.trim());
   if (!names.length) return undefined;
@@ -98,9 +100,8 @@ function loadPrivacy(env: NodeJS.ProcessEnv): PrivacyNotice | undefined {
   const none = get('PRIVACY_TRANSFER') === 'none';
   if (get('PRIVACY_TRANSFER') && !none) required.push('PRIVACY_TRANSFER_DE');
   const missing = required.filter((n) => !get(n));
-  if (missing.length) throw new Error(`The privacy notice also needs ${missing.join(', ')}`);
-  if (!env.MONITOR_URL) throw new Error('The privacy notice is a page of the monitor: PRIVACY_OPERATOR needs MONITOR_URL');
-  if (env.PRIVACY_NOTICE_URL) throw new Error('Set either PRIVACY_NOTICE_URL, for a notice somewhere else, or PRIVACY_OPERATOR and the others, for the page of the monitor');
+  if (missing.length) throw new Error(`it also needs ${missing.join(', ')}`);
+  if (!env.MONITOR_URL) throw new Error('it is a page of the monitor and needs MONITOR_URL');
   if (!/^[^\s@]+@[^\s@]+$/.test(get('PRIVACY_EMAIL')!)) throw new Error('PRIVACY_EMAIL must be an e-mail address');
   const days = (name: string, min: number): number => {
     const v = Number(get(name));
@@ -121,25 +122,35 @@ function loadPrivacy(env: NodeJS.ProcessEnv): PrivacyNotice | undefined {
   };
 }
 
-function loadNotifications(env: NodeJS.ProcessEnv, dataDir: string, maxSubscriptions: number, monitor?: MonitorConfig): NotificationsConfig | undefined {
+function loadNotifications(env: NodeJS.ProcessEnv, dataDir: string, maxSubscriptions: number, monitor: MonitorConfig | undefined, problems: string[]): NotificationsConfig | undefined {
   if (env.NOTIFICATIONS_ENABLED !== 'true') return undefined;
   const dir = path.resolve(env.NOTIFY_DATA_DIR || 'notify');
   if (dir === dataDir || dir.startsWith(dataDir + path.sep)) {
     throw new Error('NOTIFY_DATA_DIR must not be in DATA_DIR: DATA_DIR is backed up, and subscriptions hold personal data');
   }
-  const privacyNoticeUrl = env.PRIVACY_NOTICE_URL || (monitor?.privacy ? `${monitor.baseUrl}/#/privacy` : undefined);
+  const privacyNoticeUrl = monitor?.privacy ? `${monitor.baseUrl}/#/privacy` : env.PRIVACY_NOTICE_URL || undefined;
   if (privacyNoticeUrl && !/^https?:\/\//.test(privacyNoticeUrl)) throw new Error('PRIVACY_NOTICE_URL must be an http(s) URL');
   let mail: NotificationsConfig['mail'];
   if (env.SMTP_URL) {
-    if (!env.MAIL_FROM) throw new Error('MAIL_FROM is required with SMTP_URL');
-    if (!privacyNoticeUrl) throw new Error('SMTP_URL needs a privacy notice: PRIVACY_NOTICE_URL, or PRIVACY_OPERATOR and the others for the page of the monitor');
-    mail = { smtpUrl: env.SMTP_URL, from: env.MAIL_FROM, privacyNoticeUrl };
+    const url = URL.canParse(env.SMTP_URL) ? new URL(env.SMTP_URL) : undefined;
+    const urlOk = !!url?.hostname && /^smtps?:$/.test(url.protocol);
+    const fromOk = /^(?:[^<>"]*<[^\s<>@"]+@[^\s<>@"]+>|[^\s<>@"]+@[^\s<>@"]+)$/.test(env.MAIL_FROM ?? '');
+    if (urlOk && fromOk && privacyNoticeUrl) mail = { smtpUrl: env.SMTP_URL, from: env.MAIL_FROM!, privacyNoticeUrl };
+    // Without the value: it has the password in it.
+    if (!urlOk) problems.push('E-mail is not offered: SMTP_URL must be smtp://user:password@host:587 or smtps://…:465, without quotes, and with special characters in user and password percent-encoded');
+    if (!fromOk) problems.push('E-mail is not offered: SMTP_URL needs MAIL_FROM, an address or "Name <address>" (without the quotes)');
+    if (!privacyNoticeUrl) problems.push('E-mail is not offered: it needs a privacy notice, PRIVACY_OPERATOR and the others for the page of the monitor or PRIVACY_NOTICE_URL');
   }
   return { dataDir: dir, maxSubscriptions, mail, privacyNoticeUrl };
 }
 
-function loadMonitor(env: NodeJS.ProcessEnv, publicBaseUrl: string): MonitorConfig | undefined {
-  const privacy = loadPrivacy(env);
+function loadMonitor(env: NodeJS.ProcessEnv, publicBaseUrl: string, problems: string[]): MonitorConfig | undefined {
+  let privacy: PrivacyNotice | undefined;
+  try {
+    privacy = loadPrivacy(env);
+  } catch (err) {
+    problems.push(`The page with the privacy notice is left out: ${(err as Error).message}`);
+  }
   if (!env.MONITOR_URL) return undefined;
   const url = URL.canParse(env.MONITOR_URL) ? new URL(env.MONITOR_URL) : undefined;
   if (!url || !/^https?:$/.test(url.protocol) || url.pathname !== '/' || url.search || url.hash) throw new Error('MONITOR_URL must be an http(s) URL without a path');
@@ -160,7 +171,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const dataDir = path.resolve(env.DATA_DIR ?? 'data');
   const syncIntervalMs = Number(env.SYNC_INTERVAL_MS ?? 60 * 60 * 1000);
   const publicBaseUrl = trimSlash(env.PUBLIC_BASE_URL ?? `http://localhost:${port}`);
-  const monitor = loadMonitor(env, publicBaseUrl);
+  const problems: string[] = [];
+  const monitor = loadMonitor(env, publicBaseUrl, problems);
   return {
     port,
     publicBaseUrl,
@@ -191,8 +203,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     signingKeyPath: env.SIGNING_KEY_PATH || undefined,
     signingChainPath: env.SIGNING_CHAIN_PATH || undefined,
     trustAnchorPath: env.TRUST_ANCHOR_PATH || undefined,
-    notifications: loadNotifications(env, dataDir, int('MAX_SUBSCRIPTIONS', 1000, 1, 100_000), monitor),
+    notifications: loadNotifications(env, dataDir, int('MAX_SUBSCRIPTIONS', 1000, 1, 100_000), monitor, problems),
     monitor,
+    problems,
   };
 }
 

@@ -53,19 +53,24 @@ const privacy = {
   PRIVACY_OPERATOR: 'Ada Example', PRIVACY_ADDRESS: 'Street 1, 12345 City', PRIVACY_EMAIL: 'privacy@monitor.test', PRIVACY_AUTHORITY: 'Authority', PRIVACY_HOSTING: 'own',
   PRIVACY_MAIL_PROVIDER: 'Mail Ltd', PRIVACY_MAIL_LOG_DAYS: '31', PRIVACY_TRANSFER: 'To the USA.', PRIVACY_TRANSFER_DE: 'In die USA.', PRIVACY_LOG_DAYS: '30', PRIVACY_ACCESS_LOG_DAYS: '0',
 };
-for (const name of Object.keys(privacy).filter((n) => n !== 'PRIVACY_AUTHORITY')) {
-  assert.throws(() => loadConfig({ ...env, ...privacy, [name]: '' }), new RegExp(`also needs ${name}$`));
-  check(`the privacy notice needs ${name}`, true);
+const withMail = { ...env, ...privacy, NOTIFICATIONS_ENABLED: 'true', NOTIFY_DATA_DIR: path.join(tmp, 'n'), SMTP_URL: 'smtp://127.0.0.1:1', MAIL_FROM: 'n@mirror.test' };
+/** The register runs all the same: a wrong setting leaves out the notice, and the mails that need it. */
+const without = (extra, said) => {
+  const c = loadConfig({ ...withMail, ...extra });
+  return !c.monitor?.privacy && !!c.notifications && !c.notifications.mail && said.test(c.problems[0]) && c.problems.some((p) => p.startsWith('E-mail is not offered'));
+};
+check('complete settings are no problem', loadConfig(withMail).problems.length === 0 && !!loadConfig(withMail).notifications.mail && loadConfig(env).problems.length === 0);
+for (const name of Object.keys(privacy).filter((n) => n !== 'PRIVACY_AUTHORITY')) check(`no privacy notice without ${name}`, without({ [name]: '' }, new RegExp(`also needs ${name}$`)));
+check('... without a monitor', without({ MONITOR_URL: '' }, /needs MONITOR_URL/));
+check('... with something else than days', without({ PRIVACY_LOG_DAYS: 'a month' }, /PRIVACY_LOG_DAYS must be/));
+check('... with something else than an address for mails', without({ PRIVACY_EMAIL: 'ada' }, /PRIVACY_EMAIL must be/));
+for (const [name, value] of [['SMTP_URL', '"smtp://127.0.0.1:1"'], ['SMTP_URL', 'smtps://user:secret/#1@mail.example:465'], ['SMTP_URL', 'mail.example'], ['SMTP_URL', 'https://mail.example'], ['MAIL_FROM', 'nobody'], ['MAIL_FROM', '"Name <n@mirror.test>"']]) {
+  const c = loadConfig({ ...withMail, [name]: value });
+  check(`no mails with ${name}=${value}`, !c.notifications.mail && c.problems.length === 1 && c.problems[0].includes(name) && !c.problems[0].includes('secret'));
 }
-for (const [why, extra, said] of [
-  ['a monitor', { MONITOR_URL: '' }, /needs MONITOR_URL/],
-  ['no other notice', { PRIVACY_NOTICE_URL: 'https://x.example' }, /Set either/],
-  ['whole days', { PRIVACY_LOG_DAYS: 'a month' }, /PRIVACY_LOG_DAYS must be/],
-  ['an address for mails', { PRIVACY_EMAIL: 'ada' }, /PRIVACY_EMAIL must be/],
-]) {
-  assert.throws(() => loadConfig({ ...env, ...privacy, ...extra }), said);
-  check(`the privacy notice needs ${why}`, true);
-}
+check('a sender with a name', loadConfig({ ...withMail, MAIL_FROM: 'EUDI Hub Monitor <n@mirror.test>' }).problems.length === 0);
+check('a notice somewhere else does for mails', loadConfig({ ...withMail, PRIVACY_EMAIL: '', PRIVACY_NOTICE_URL: 'https://x.example' }).notifications.mail.privacyNoticeUrl === 'https://x.example');
+check('the page comes before a notice somewhere else', loadConfig({ ...withMail, PRIVACY_NOTICE_URL: 'https://x.example' }).notifications.mail.privacyNoticeUrl === 'https://monitor.test/#/privacy');
 const lean = loadConfig({ ...env, ...privacy, PRIVACY_MAIL_PROVIDER: '', PRIVACY_MAIL_LOG_DAYS: '', PRIVACY_TRANSFER: 'none', PRIVACY_TRANSFER_DE: '', PRIVACY_HOSTING: 'Host, Germany', PRIVACY_ACCESS_LOG_DAYS: '7' });
 same('a notice without mails', [lean.monitor.privacy.mail, lean.monitor.privacy.transfer, lean.monitor.privacy.hosting, lean.monitor.privacy.accessLogDays], [null, null, 'Host, Germany', 7]);
 
