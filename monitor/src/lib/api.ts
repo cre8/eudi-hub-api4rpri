@@ -26,8 +26,13 @@ const ROOT = `${import.meta.env?.BASE_URL ?? '/'}api/`;
 const KEEP_MS = 60_000;
 /** Typing in the search makes many answers, and nobody goes back to all of them. */
 const KEEP_MAX = 100;
-/** Longer than the Worker waits for the mirror. */
 const TIMEOUT_MS = 20_000;
+/** With every new version the service restarts, and for some seconds only the proxy before it answers. */
+export const RETRY = {
+  delaysMs: [1000, 3000, 5000],
+  /** The proxy can still pass a request on to the service that has just gone, where it hangs. Without any answer for so long it is sent again, once. */
+  lateMs: 6000,
+};
 
 /** An answer that did not come, or not in a usable form. */
 export class ApiError extends Error {
@@ -40,11 +45,6 @@ export class ApiError extends Error {
   }
 }
 
-export interface Received<T> extends Answer<T> {
-  /** Age in seconds when the mirror does not answer and this is the last good answer; else null. */
-  staleFor: number | null;
-}
-
 /** The part of a list to read. Without it the mirror gives the first page in its usual size. */
 export interface Slice {
   offset?: number;
@@ -53,20 +53,41 @@ export interface Slice {
 
 type Params = Record<string, string | number | undefined>;
 
-const kept = new Map<string, { answer: Promise<Received<unknown>>; until: number }>();
+const kept = new Map<string, { answer: Promise<Answer<unknown>>; until: number }>();
 
-async function request(url: string, fresh: boolean): Promise<Received<unknown>> {
+/** The proxy says "not found" too while the service is away, but not as JSON. */
+const isAway = (res: Response): boolean => (res.status >= 502 && res.status <= 504) || (res.status === 404 && !/^application\/json\b/i.test(res.headers.get('content-type') ?? ''));
+
+async function request(url: string, fresh: boolean, attempt = 0, wasLate = false): Promise<Answer<unknown>> {
+  const abort = new AbortController();
+  const timeout = setTimeout(() => abort.abort(), TIMEOUT_MS);
+  let isLate = false;
+  const late = setTimeout(() => {
+    isLate = !wasLate;
+    if (isLate) abort.abort();
+  }, RETRY.lateMs);
   let res: Response;
   let body: string;
   try {
     res = await fetch(url, {
       headers: { accept: 'application/json' },
       cache: fresh ? 'no-cache' : 'default',
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: abort.signal,
     });
+    clearTimeout(late);
     body = await res.text();
   } catch (err) {
+    if (isLate) return request(url, fresh, attempt, true);
     throw new ApiError(0, `${url} did not answer`, err);
+  } finally {
+    clearTimeout(late);
+    clearTimeout(timeout);
+  }
+  if (isAway(res)) {
+    const delay = RETRY.delaysMs[attempt];
+    if (delay === undefined) throw new ApiError(503, `${url} answered ${res.status}`);
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    return request(url, fresh, attempt + 1, wasLate);
   }
   if (!res.ok) throw new ApiError(res.status, `${url} answered ${res.status}`);
   let answer: Answer<unknown>;
@@ -79,10 +100,10 @@ async function request(url: string, fresh: boolean): Promise<Received<unknown>> 
   if (apiVersion !== API_VERSION || apiRevision < API_REVISION) {
     throw new ApiError(res.status, `${url} has version ${apiVersion}.${apiRevision} of the API, not ${API_VERSION}.${API_REVISION}`);
   }
-  return { ...answer, staleFor: res.headers.get('x-stale') === '1' ? Number(res.headers.get('x-data-age')) || 0 : null };
+  return answer;
 }
 
-function get(url: string, fresh: boolean): Promise<Received<unknown>> {
+function get(url: string, fresh: boolean): Promise<Answer<unknown>> {
   const known = kept.get(url);
   if (known && !fresh && Date.now() < known.until) return known.answer;
   // Until it arrives the request is shared; the minute starts with the answer.
@@ -114,26 +135,26 @@ export async function orNull<T>(answer: Promise<T>): Promise<T | null> {
 
 /** The resources of the mirror under /x, one method each. All methods throw an ApiError. */
 export class Api {
-  private readonly onAnswer: ((answer: Received<unknown>) => void) | undefined;
+  private readonly onAnswer: ((answer: Answer<unknown>) => void) | undefined;
   private readonly fresh: boolean;
 
   /** `onAnswer` sees every answer, also one used again. `fresh` asks the server even if an answer is at hand. */
-  constructor(onAnswer?: (answer: Received<unknown>) => void, fresh = false) {
+  constructor(onAnswer?: (answer: Answer<unknown>) => void, fresh = false) {
     this.onAnswer = onAnswer;
     this.fresh = fresh;
   }
 
-  private async read<T>(path: string, params: Params = {}): Promise<Received<T>> {
+  private async read<T>(path: string, params: Params = {}): Promise<Answer<T>> {
     const query = new URLSearchParams(
       Object.entries(params).flatMap(([k, v]): [string, string][] => (v === undefined || v === '' ? [] : [[k, String(v)]])),
     ).toString();
     const answer = await get(`${ROOT}${path}${query ? `?${query}` : ''}`, this.fresh);
     this.onAnswer?.(answer);
-    return answer as Received<T>;
+    return answer as Answer<T>;
   }
 
   /** For a resource about one thing: without its id there is nothing to ask for. */
-  private async readOne<T>(id: string, path: string, params?: Params): Promise<Received<T>> {
+  private async readOne<T>(id: string, path: string, params?: Params): Promise<Answer<T>> {
     if (!id) throw new ApiError(404, `${path} needs an id`);
     return this.read<T>(path, params);
   }
@@ -155,7 +176,7 @@ export class Api {
   /** Takes the parameters of the page's address as they are; others than the filters are left out. */
   search = (filters: SearchFilters, { offset, limit }: Slice = {}) => {
     const params: Params = Object.fromEntries(SEARCH_FILTERS.map((k) => [k, filters[k]]));
-    // As the Worker reads it, so that "pid" and "pid " are one request. Pasted text can have tabs in it.
+    // As the service reads it, so that "pid" and "pid " are one request. Pasted text can have tabs in it.
     params.q = filters.q?.replace(/\p{Cc}+/gu, ' ').trim();
     return this.read<Page<SearchHit>>('search', { ...params, offset, limit });
   };

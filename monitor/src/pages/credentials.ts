@@ -1,5 +1,5 @@
-import { type Received, orNull } from '../lib/api.ts';
-import type { CredentialStats, CredentialsStats, UseView } from '../lib/contract.ts';
+import { orNull } from '../lib/api.ts';
+import type { Answer, CredentialStats, CredentialsStats, UseView } from '../lib/contract.ts';
 import type { Vocabulary } from '../lib/vocabulary.ts';
 import { dataTable, figure, hbar, statTiles } from '../ui/charts.ts';
 import { type Html, L, fmt, html, pct, pick, plural, route } from '../ui/dom.ts';
@@ -11,7 +11,7 @@ const formats = (ids: string[]) => ids.map(formatLabel).join(', ');
 /** The search for everyone who declares to issue the credential. */
 const issuersHref = (id: string) => route('search', { issues: id });
 
-export const credentialsPage: PageModule<Received<CredentialsStats>> = {
+export const credentialsPage: PageModule<Answer<CredentialsStats>> = {
   section: 'credentials',
   load: (api) => api.credentials(),
   title: () => L('Credentials', 'Nachweise'),
@@ -89,7 +89,7 @@ const morePurposes: MoreList<UseView> = {
   items: (v, items, { id }) => purposeItems(v, id, items),
 };
 
-export const credentialPage: PageModule<Received<CredentialStats> | null> = {
+export const credentialPage: PageModule<Answer<CredentialStats> | null> = {
   section: 'credentials',
   load: (api, { id }) => orNull(api.credential(id)),
   title: (v, _answer, { id }) => v.familyLabel(id),
@@ -97,7 +97,7 @@ export const credentialPage: PageModule<Received<CredentialStats> | null> = {
   lists: { purposes: morePurposes },
 };
 
-function credential(v: Vocabulary, { data, meta }: Received<CredentialStats>): Html {
+function credential(v: Vocabulary, { data, meta }: Answer<CredentialStats>): Html {
   const { id, requestedBy, uses, providedBy, fields } = data;
   const label = v.familyLabel(id);
   const together = data.together.map((x) => ({ ...x, label: v.familyLabel(x.id) }));

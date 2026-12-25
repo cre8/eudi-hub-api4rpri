@@ -1,5 +1,4 @@
-import type { Received } from '../lib/api.ts';
-import type { Page, SearchFilters, SearchHit, SearchOptions } from '../lib/contract.ts';
+import type { Answer, Page, SearchFilters, SearchHit, SearchOptions } from '../lib/contract.ts';
 import { SEARCH_FILTERS } from '../lib/api-common.ts';
 import type { Vocabulary } from '../lib/vocabulary.ts';
 import { type Html, L, fmt, html, pick, plural, route, truncate } from '../ui/dom.ts';
@@ -18,7 +17,7 @@ function select(name: keyof SearchFilters, label: string, value: string | undefi
   </select></label>`;
 }
 
-type Answers = [Received<Page<SearchHit>>, Received<SearchOptions>];
+type Answers = [Answer<Page<SearchHit>>, Answer<SearchOptions>];
 
 function page(v: Vocabulary, [{ data: results, meta }, { data: options }]: Answers, p: SearchFilters): Html {
   const { families } = options;

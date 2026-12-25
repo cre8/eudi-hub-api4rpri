@@ -1,6 +1,7 @@
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { Request, Response } from 'express';
 import { AppConfig } from './config';
+import { monitorSite } from './monitor/site';
 
 const SUBSCRIPTIONS = /^\/x\/subscriptions(\/|$)/;
 
@@ -11,6 +12,7 @@ export function configureApp(app: NestExpressApplication, cfg: AppConfig): void 
   // The client address (for rate limits) is taken from X-Forwarded-For only if a proxy on a private network sent it.
   app.set('trust proxy', ['loopback', 'linklocal', 'uniquelocal']);
   app.enableShutdownHooks();
+  if (cfg.monitor) app.use(monitorSite(cfg.monitor));
   // The API is read-only (API-5.1.1-05): every other method is refused. Subscriptions are not part of the API4RPRI.
   app.use((req: Request, res: Response, next: () => void) => {
     if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();

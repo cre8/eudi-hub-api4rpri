@@ -12,8 +12,7 @@
     "typecheck": "tsc --noEmit",
     "build": "npm run typecheck && vite build",
     "preview": "vite preview",
-    "test": "node --test \"src/**/*.test.ts\" \"worker/**/*.test.ts\"",
-    "deploy": "npm run build && wrangler deploy"
+    "test": "node --test \"src/**/*.test.ts\""
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.1",
@@ -22,7 +21,6 @@
   "devDependencies": {
     "@types/node": "^26.6.12",
     "typescript": "^7.1.2",
-    "vite": "^8.4.5",
-    "wrangler": "^4.176.1"
+    "vite": "^8.4.5"
   }
 }

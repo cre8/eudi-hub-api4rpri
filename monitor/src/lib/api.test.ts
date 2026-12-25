@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import { API_REVISION, API_VERSION } from './api-common.ts';
-import { Api, ApiError, type Received, orNull } from './api.ts';
+import { Api, ApiError, RETRY, orNull } from './api.ts';
+import type { Answer } from './contract.ts';
 
 const realFetch = globalThis.fetch;
 let urls: string[];
 let modes: (string | undefined)[];
 let respond: () => Response | Promise<Response>;
 
+RETRY.delaysMs = [0, 0];
+/** An error as the service sends it. */
+const refusal = (status: number) => new Response('{}', { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
 const answer = (data: unknown, headers: Record<string, string> = {}, meta: object = { apiVersion: API_VERSION, apiRevision: API_REVISION, state: 's1' }) =>
   new Response(JSON.stringify({ meta, data }), { headers });
 
@@ -23,7 +27,9 @@ beforeEach(() => {
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
     urls.push(url);
     modes.push(init?.cache);
-    return respond();
+    // As the real one, it ends when it is given up.
+    const givenUp = new Promise<never>((_, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal!.reason)));
+    return Promise.race([respond(), givenUp]);
   }) as typeof fetch;
 });
 afterEach(() => {
@@ -63,7 +69,7 @@ test('requests under way are shared, failed ones are tried again', async () => {
   respond = () => new Response('{}', { status: 502 });
   const both = await Promise.allSettled([new Api().findings(rule), new Api().findings(rule)]);
   assert.deepEqual(both.map((r) => r.status), ['rejected', 'rejected']);
-  assert.equal(urls.length, 1);
+  assert.equal(urls.length, 1 + RETRY.delaysMs.length);
   respond = () => answer(1);
   assert.equal((await new Api().findings(rule)).data as unknown, 1);
 });
@@ -93,22 +99,47 @@ test('tells what went wrong', async () => {
 });
 
 test('what is not in the register is null, other errors stay errors', async () => {
-  respond = () => new Response('{}', { status: 404 });
+  respond = () => refusal(404);
   assert.equal(await orNull(new Api().party('gone')), null);
   assert.equal(await orNull(new Api().party('')), null);
   assert.equal(urls.length, 1);
-  respond = () => new Response('{}', { status: 502 });
+  respond = () => refusal(500);
   await assert.rejects(orNull(new Api().party('other')), ApiError);
 });
 
-test('reports every answer and its age when the mirror is out of reach', async () => {
-  const seen: Received<unknown>[] = [];
+test('waits while the service restarts, when only the proxy before it answers', async () => {
+  const answers = [new Response('404 page not found\n', { status: 404, headers: { 'content-type': 'text/plain' } }), refusal(503), answer(1)];
+  respond = () => answers.shift()!;
+  assert.equal((await new Api().findings(fresh())).data as unknown, 1);
+  assert.equal(urls.length, 3);
+  // The proxy's "not found" says nothing about the party.
+  respond = () => new Response('404 page not found\n', { status: 404, headers: { 'content-type': 'text/plain' } });
+  await assert.rejects(orNull(new Api().party('someone')), (err) => err instanceof ApiError && err.status === 503);
+});
+
+test('a request that hangs is sent once more', async () => {
+  const { lateMs } = RETRY;
+  RETRY.lateMs = 20;
+  try {
+    const answers = [new Promise<Response>(() => {}), answer(1)];
+    respond = () => answers.shift()!;
+    assert.equal((await new Api().findings(fresh())).data as unknown, 1);
+    assert.equal(urls.length, 2);
+    // The second time it may take longer.
+    const slow = [new Promise<Response>(() => {}), new Promise<Response>((r) => setTimeout(() => r(answer(2)), 60))];
+    respond = () => slow.shift()!;
+    assert.equal((await new Api().findings(fresh())).data as unknown, 2);
+    assert.equal(urls.length, 4);
+  } finally {
+    RETRY.lateMs = lateMs;
+  }
+});
+
+test('reports every answer, also one used again', async () => {
+  const seen: Answer<unknown>[] = [];
   const api = new Api((a) => seen.push(a));
-  respond = () => answer(1, { 'x-stale': '1', 'x-data-age': '7200' });
   const rule = fresh();
   await api.findings(rule);
   await api.findings(rule);
-  respond = () => answer(1, { 'x-stale': '0', 'x-data-age': '40' });
-  await api.findings(fresh());
-  assert.deepEqual(seen.map((a) => a.staleFor), [7200, 7200, null]);
+  assert.equal(seen.length, 2);
 });

@@ -1,5 +1,4 @@
-import type { Received } from '../lib/api.ts';
-import type { EcosystemStats } from '../lib/contract.ts';
+import type { Answer, EcosystemStats } from '../lib/contract.ts';
 import type { Vocabulary } from '../lib/vocabulary.ts';
 import { columns, dataTable, figure, hbar, pairedBars, statTiles } from '../ui/charts.ts';
 import { type Html, L, LH, date, fmt, html, locale, pct, plural, route } from '../ui/dom.ts';
@@ -177,7 +176,7 @@ function page(v: Vocabulary, stats: EcosystemStats): Html {
     </section>`;
 }
 
-export const ecosystemPage: PageModule<Received<EcosystemStats>> = {
+export const ecosystemPage: PageModule<Answer<EcosystemStats>> = {
   section: 'ecosystem',
   load: (api) => api.ecosystem(),
   title: () => L('Ecosystem', 'Ökosystem'),

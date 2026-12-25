@@ -5,8 +5,8 @@ Unofficial mirror: NestJS middleware that reads the [EUDI Hub Transparency API](
 following ETSI EN 319 486 draft V0.0.3 (ESI(26)000880, 2026-11-23) and its
 OpenAPI document `api4rpri.yaml` 0.0.6 (`assets/api4rpri.yaml`).
 
-The [EUDI Hub Monitor](monitor/README.md), a site on top of it, is in `monitor/`. It is an app of its own, with its own
-dependencies and deployment, and not part of the image.
+The [EUDI Hub Monitor](monitor/README.md), a site on top of it, is in `monitor/`. The image contains it, and with `MONITOR_URL`
+the service shows it on a host name of its own. Without that setting there is only the API4RPRI.
 
 ```bash
 npm install
@@ -18,6 +18,7 @@ node test/notify.mjs                           # new attestation requests: detec
 node test/subscriptions.mjs                    # webhook and e-mail subscriptions
 node test/verify.mjs                           # verification helper against the service's Merkle tree
 node test/analysis.mjs                         # analysis resources against a fake hub (needs no running instance)
+node test/site.mjs                             # the monitor as the service serves it (needs the built site, see monitor/README.md)
 node test/e2e-local.mjs                        # the checks of e2e.mjs against an instance of its own with synthetic data (run in CI)
 ```
 
@@ -29,7 +30,7 @@ The target server runs rootless Podman 5.4 with Quadlet: one folder per project 
 
 | File | Content |
 |---|---|
-| `eudi-hub-api4rpri.container` | the service with `ghcr.io/cre8/eudi-hub-api4rpri:latest`, on `root_tr.network`, Traefik labels for `registrar.eudi-wallet.dev`, health check, `Restart=always`, `AutoUpdate=registry` |
+| `eudi-hub-api4rpri.container` | the service with `ghcr.io/cre8/eudi-hub-api4rpri:latest`, on `root_tr.network`, Traefik labels for `registrar.eudi-wallet.dev` and for the monitor on `monitor.eudi-wallet.dev`, health check, `Restart=always`, `AutoUpdate=registry` |
 | `eudi-hub-api4rpri.volume` | volume `eudi-hub-api4rpri-data` for `/data` |
 | `eudi-hub-api4rpri-notify.volume` | volume `eudi-hub-api4rpri-notify` for `/notify` (subscriptions, not backed up) |
 | `eudi-hub-api4rpri.env.example` | the application settings (see Configuration) |
@@ -47,7 +48,7 @@ systemctl --user start eudi-hub-api4rpri
 journalctl --user -u eudi-hub-api4rpri -f
 ```
 
-Update to the latest image: `podman auto-update` (or enable `systemctl --user enable --now podman-auto-update.timer` for a daily check). Pin a version by setting `Image=ghcr.io/cre8/eudi-hub-api4rpri:<version>` instead.
+Update to the latest image: `podman auto-update` (or enable `systemctl --user enable --now podman-auto-update.timer` for a daily check). `podman auto-update` replaces the image, not the units: when `eudi-hub-api4rpri.container` has changed here, download it again, then `systemctl --user daemon-reload && systemctl --user restart eudi-hub-api4rpri`. Pin a version by setting `Image=ghcr.io/cre8/eudi-hub-api4rpri:<version>` instead.
 
 - The container runs as user `node`. Port 3000 is reachable only on `root_tr`, so only through Traefik.
 - **The volume `eudi-hub-api4rpri-data` is backed up nightly** (restic, encrypted, to Google Drive; restore-tested): see [deploy/backup/README.md](deploy/backup/README.md). It holds the event log, `log_id` and the signing keys. Losing it starts a new log (new `log_id`, epoch 1) with a new trust anchor, and every earlier signed statement and tree head becomes unverifiable.
@@ -55,9 +56,19 @@ Update to the latest image: `podman auto-update` (or enable `systemctl --user en
 - Alternative without Quadlet: `cp .env.example .env && podman-compose up -d` uses `docker-compose.yml` with the same labels. Containers started that way are not restarted after a reboot unless `podman-restart.service` is enabled.
 - To use registrar-issued signing keys: add `Volume=%h/eudi-hub-api4rpri-keys:/keys:ro,Z` and set the three `SIGNING_*` paths in the env file.
 
+### Moving the monitor to this server
+
+`monitor.eudi-wallet.dev` was a Cloudflare Worker before. To move it:
+
+1. Wait until the server has the image with the site (`podman auto-update`).
+2. In Cloudflare, remove the custom domain `monitor.eudi-wallet.dev` from the Worker `eudi-hub-monitor`. If its DNS record is still there afterwards, delete it. Then add a record `monitor` that points where `registrar` does (for example a CNAME to `registrar.eudi-wallet.dev`), *DNS only*.
+3. On the server, download `eudi-hub-api4rpri.container` again, then `systemctl --user daemon-reload && systemctl --user restart eudi-hub-api4rpri`. Traefik now asks for the certificate, which is why the DNS record comes first.
+
+Check: `curl -sS https://monitor.eudi-wallet.dev/api/vocabulary | head -c 200`. After that the Worker can be deleted.
+
 ### Server prerequisites
 
-1. **DNS:** `registrar.eudi-wallet.dev` must be *DNS only* (not Cloudflare-proxied) and point at the server, because `myresolver` uses the TLS-ALPN challenge. Traefik v2 does not retry a failed certificate request by itself; restarting this service makes it ask again.
+1. **DNS:** `registrar.eudi-wallet.dev` and `monitor.eudi-wallet.dev` must be *DNS only* (not Cloudflare-proxied) and point at the server before the service starts, because `myresolver` uses the TLS-ALPN challenge. Traefik v2 does not retry a failed certificate request by itself; restarting this service makes it ask again.
 2. **TLS 1.3 only (PRO-5.8-02):** comes from Traefik's `default` TLS option, set through the file provider on the server (2026-12-22):
 
    ```yaml
@@ -86,6 +97,7 @@ The event log is written so that a crash, a kill or a full disk never leaves it 
 | `HUB_BASE_URL` | `https://api.eudi-hub.gov.de/transparency` | Source |
 | `SYNC_INTERVAL_MS` | `3600000` | Polling interval (the hub publishes a new snapshot about every two hours; ETag makes polls in between cheap) |
 | `HEALTH_MAX_SYNC_AGE_HOURS` | `6` | `/health` answers 503 when the last successful sync is older than this (and than three polling intervals) |
+| `MONITOR_URL` | – | Where the [monitor](monitor/README.md) is, e.g. `https://monitor.eudi-wallet.dev`. Requests for this host name get the site and nothing else of the service; the proxy must pass the `Host` header on. Empty: no site |
 | `DATA_DIR` | `./data` | Event log (`events.jsonl`), log identity, sync state, keys |
 | `REGISTRAR_ID`, `REGISTER_COUNTRY` | `DE-EUDI-HUB-MIRROR`, `DE` | Discovery document. As a mirror, do not use the hub's own identifier |
 | `MIRROR_OPERATOR` | – | Who runs the mirror, shown in `x_mirror.operator` |
@@ -288,7 +300,7 @@ Plain field names (`LABELS`) and the parts of whole entries (`CLAIM_PARENTS`) ar
 
 Purpose categories (`src/analysis/categories.ts`) come from keywords in the German and English purpose texts. They sort; they do not judge. The data quality rules are in `src/analysis/quality.ts`.
 
-Raise `ANALYSIS_RULES_VERSION` in `src/analysis/analysis.service.ts` with every such change, `API_REVISION` there with an addition to `contract.ts`, and `API_VERSION` with a change that breaks a reader. A new kind of event breaks readers that do not ask for it. The monitor in `monitor/` takes its types from `contract.ts`, so CI checks both together.
+Raise `ANALYSIS_RULES_VERSION` in `src/analysis/analysis.service.ts` with every such change, `API_REVISION` there with an addition to `contract.ts`, and `API_VERSION` with a change that breaks a reader. A new kind of event breaks readers that do not ask for it. The monitor in `monitor/` takes its types from `contract.ts`, so CI checks both together, and both are in one image.
 
 `node test/analysis.mjs` (also run in CI) checks the rules, the history over several hub snapshots, limits, paging and caching against a fake hub, and the answers against the OpenAPI document.
 

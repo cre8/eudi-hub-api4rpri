@@ -1,8 +1,8 @@
 import '@fontsource-variable/geist';
 import '@fontsource-variable/geist-mono';
 import './style.css';
-import { Api, type Received } from './lib/api.ts';
-import type { Meta } from './lib/contract.ts';
+import { Api } from './lib/api.ts';
+import type { Answer, Meta } from './lib/contract.ts';
 import { Vocabulary } from './lib/vocabulary.ts';
 import { pageOf } from './pages/index.ts';
 import type { At } from './pages/page.ts';
@@ -10,7 +10,7 @@ import { installTooltip } from './ui/charts.ts';
 import { errorNote, errorPage, errorTitle } from './ui/error.ts';
 import { addressChanged, installForms, placeContent } from './ui/forms.ts';
 import { installGraphHighlight } from './ui/graph.ts';
-import { type Html, L, LH, ago, date, dateTime, fragment, html, preferredLang, route, setPreferredLang } from './ui/dom.ts';
+import { type Html, L, LH, date, dateTime, fragment, html, preferredLang, route, setPreferredLang } from './ui/dom.ts';
 import { type Brought, type MoreList, addEntries, showMore } from './ui/more.ts';
 
 const API = 'https://api.eudi-hub.gov.de/transparency/v1/wallet-relying-parties';
@@ -55,8 +55,6 @@ let vocabulary: Vocabulary | undefined;
 /** The answer it was made from. */
 let vocabularyData: unknown;
 let meta: Meta | undefined;
-/** Age in seconds of the oldest answer on the page that the mirror could not renew; null when there is none. */
-let staleFor: number | null = null;
 /** The hub publishes about every two hours. When its latest data is older than this, something is broken on the way. */
 const OLD_MS = 24 * 3_600_000;
 /** The path whose page was shown last: with the same one, only parameters have changed and the visitor stays where they are. */
@@ -76,9 +74,8 @@ function parseHash(): At {
   return { section, id, params: Object.fromEntries(new URLSearchParams(q)) };
 }
 
-function noteAnswer(answer: Received<unknown>): void {
+function noteAnswer(answer: Answer<unknown>): void {
   meta = answer.meta;
-  if (answer.staleFor !== null) staleFor = Math.max(staleFor ?? 0, answer.staleFor);
 }
 
 /** The names for the ids in all answers. An older vocabulary is better than none. */
@@ -128,14 +125,9 @@ function renderState(): void {
   ).toString();
 
   const text =
-    staleFor === null
-      ? meta && Date.now() - Date.parse(meta.hubSyncedAt) > OLD_MS
-        ? L(`The register data is out of date: this is the state of ${synced}.`, `Die Registerdaten sind nicht aktuell: Dies ist der Stand vom ${synced}.`)
-        : ''
-      : L(
-          `The register service does not answer at the moment. This page shows data loaded ${ago(staleFor)}.`,
-          `Der Registerdienst antwortet gerade nicht. Diese Seite zeigt Daten, die ${ago(staleFor)} geladen wurden.`,
-        );
+    meta && Date.now() - Date.parse(meta.hubSyncedAt) > OLD_MS
+      ? L(`The register data is out of date: this is the state of ${synced}.`, `Die Registerdaten sind nicht aktuell: Dies ist der Stand vom ${synced}.`)
+      : '';
   // Read aloud when it changes, so it is only touched then.
   if (notice.textContent !== text) notice.textContent = text;
 }
@@ -180,7 +172,6 @@ function showError(err: unknown, at: At, section: string): void {
     renderState();
     return;
   }
-  staleFor = null;
   show({ at, section, title: errorTitle, content: () => errorPage(err) });
   lastPath = '';
   arrive('error');
@@ -198,12 +189,11 @@ async function navigate(moved = false): Promise<void> {
   // A step in the history knows where the visitor was. Not used between two pages: those begin at the top.
   const y = moved && (!view || path === lastPath) ? (history.state as { y?: number } | null)?.y : undefined;
   const page = pageOf(at.section);
-  const answers: Received<unknown>[] = [];
+  const answers: Answer<unknown>[] = [];
   main.setAttribute('aria-busy', 'true');
   try {
     const [v, data] = await Promise.all([loadVocabulary(), page.load(new Api((answer) => answers.push(answer)), at)]);
     if (mine !== latest) return;
-    staleFor = null;
     answers.forEach(noteAnswer);
     show({ at, section: page.section, v, lists: page.lists, title: () => page.title(v, data, at), content: () => page.render(v, data, at) });
     arrive(path, y);

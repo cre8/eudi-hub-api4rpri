@@ -1,5 +1,4 @@
-import type { Received } from '../lib/api.ts';
-import type { OverviewStats } from '../lib/contract.ts';
+import type { Answer, OverviewStats } from '../lib/contract.ts';
 import type { Vocabulary } from '../lib/vocabulary.ts';
 import { columns, figure, hbar, statTiles } from '../ui/charts.ts';
 import { type Html, L, LH, date, dateTime, fmt, html, pct, route, shortDate } from '../ui/dom.ts';
@@ -9,7 +8,7 @@ import type { PageModule } from './page.ts';
 
 const API = 'https://api.eudi-hub.gov.de/transparency/v1/wallet-relying-parties';
 
-export const overviewPage: PageModule<Received<OverviewStats>> = {
+export const overviewPage: PageModule<Answer<OverviewStats>> = {
   section: '',
   load: (api) => api.overview(),
   title: () => L('Overview', 'Übersicht'),

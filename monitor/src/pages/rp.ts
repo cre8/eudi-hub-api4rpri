@@ -1,5 +1,5 @@
-import { type Received, orNull } from '../lib/api.ts';
-import type { Changes, Party } from '../lib/contract.ts';
+import { orNull } from '../lib/api.ts';
+import type { Answer, Changes, Party } from '../lib/contract.ts';
 import type { Vocabulary } from '../lib/vocabulary.ts';
 import { dataTable } from '../ui/charts.ts';
 import { type Html, L, date, extLink, fmt, html, pick, plural, preferredLang, route } from '../ui/dom.ts';
@@ -12,7 +12,7 @@ import type { PageModule } from './page.ts';
 const HISTORY = 20;
 
 /** What the register and the mirror's comparisons say about the party over time. */
-function history(v: Vocabulary, { data: { events }, meta }: Received<Changes>): Html {
+function history(v: Vocabulary, { data: { events }, meta }: Answer<Changes>): Html {
   return html`<section class="card">
       <h2>${L('History', 'Verlauf')} <span class="count">${events.total}</span></h2>
       <p class="muted">${L(
@@ -24,7 +24,7 @@ function history(v: Vocabulary, { data: { events }, meta }: Received<Changes>): 
 }
 
 /** The party has left the register: what is known of it is its history. */
-function goneParty(v: Vocabulary, answer: Received<Changes>): Html {
+function goneParty(v: Vocabulary, answer: Answer<Changes>): Html {
   return html`
     ${pageHeader(
       answer.data.events.items[0]!.party.name,
@@ -34,7 +34,7 @@ function goneParty(v: Vocabulary, answer: Received<Changes>): Html {
 }
 
 /** With a field, the page marks it in the intended uses that ask for it. */
-function partyPage(v: Vocabulary, { data: rp, meta }: Received<Party>, changes: Received<Changes>, field?: string): Html {
+function partyPage(v: Vocabulary, { data: rp, meta }: Answer<Party>, changes: Answer<Changes>, field?: string): Html {
   const other = preferredLang() === 'de' ? rp.description.en : rp.description.de;
   const otherLang = other && other !== pick(rp.description) ? other : undefined;
   const certs = [...rp.certificates].sort((x, y) => y.validFrom.localeCompare(x.validFrom));
@@ -143,7 +143,7 @@ function partyPage(v: Vocabulary, { data: rp, meta }: Received<Party>, changes: 
     ${history(v, changes)}`;
 }
 
-export const rpPage: PageModule<[Received<Party> | null, Received<Changes> | null]> = {
+export const rpPage: PageModule<[Answer<Party> | null, Answer<Changes> | null]> = {
   section: 'search',
   // Without an id the changes would be those of everybody.
   load: (api, { id }) => Promise.all([orNull(api.party(id)), id ? api.changes({ party: id }, { limit: HISTORY }) : null]),

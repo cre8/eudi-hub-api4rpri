@@ -1,5 +1,5 @@
-import { type Received, orNull } from '../lib/api.ts';
-import type { FieldStats, FieldsStats, UseView } from '../lib/contract.ts';
+import { orNull } from '../lib/api.ts';
+import type { Answer, FieldStats, FieldsStats, UseView } from '../lib/contract.ts';
 import type { Vocabulary } from '../lib/vocabulary.ts';
 import { columns, figure, hbar, heatmap, statTiles } from '../ui/charts.ts';
 import { type Html, L, LH, fmt, html, pct, pick, route, truncate } from '../ui/dom.ts';
@@ -14,7 +14,7 @@ export function familySelect(v: Vocabulary, families: string[], current: string,
   </label></form>`;
 }
 
-export const fieldsPage: PageModule<Received<FieldsStats>> = {
+export const fieldsPage: PageModule<Answer<FieldsStats>> = {
   section: 'fields',
   load: (api, { params }) => api.fields(params.family),
   title: () => L('Fields', 'Felder'),
@@ -180,7 +180,7 @@ const restOfUses: MoreList<UseView> = {
   items: (v, items, { id }) => useCards(v, items, id),
 };
 
-export const fieldPage: PageModule<Received<FieldStats> | null> = {
+export const fieldPage: PageModule<Answer<FieldStats> | null> = {
   section: 'fields',
   load: (api, { id }) => orNull(api.field(id)),
   title: (v, _answer, { id }) => v.claimLabel(id),

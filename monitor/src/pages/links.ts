@@ -1,12 +1,11 @@
-import type { Received } from '../lib/api.ts';
-import type { CombinationsStats } from '../lib/contract.ts';
+import type { Answer, CombinationsStats } from '../lib/contract.ts';
 import { dataTable, heatmap } from '../ui/charts.ts';
 import { type Html, L, fmt, html, pct, route } from '../ui/dom.ts';
 import { claimHref, claimName, familyHref, pageHeader } from '../ui/parts.ts';
 import { familySelect } from './fields.ts';
 import type { PageModule } from './page.ts';
 
-export const linksPage: PageModule<Received<CombinationsStats>> = {
+export const linksPage: PageModule<Answer<CombinationsStats>> = {
   section: 'links',
   load: (api, { params }) => api.combinations(params.family),
   title: () => L('Links', 'Zusammenhänge'),

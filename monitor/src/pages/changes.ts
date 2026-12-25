@@ -1,5 +1,4 @@
-import type { Received } from '../lib/api.ts';
-import type { Changes, DetailChange, EventKind, EventView, PartyDetail, Topic } from '../lib/contract.ts';
+import type { Answer, Changes, DetailChange, EventKind, EventView, PartyDetail, Topic } from '../lib/contract.ts';
 import type { Vocabulary } from '../lib/vocabulary.ts';
 import { type Html, L, LH, date, fmt, html, locale, pick, plural, route, truncate } from '../ui/dom.ts';
 import { type MoreList, moreButton } from '../ui/more.ts';
@@ -136,7 +135,7 @@ const moreEvents: MoreList<EventView> = {
 };
 
 /** Parameters: `kind`, `topic` as the tags group the events, and `month` as YYYY-MM. */
-export const changesPage: PageModule<Received<Changes>> = {
+export const changesPage: PageModule<Answer<Changes>> = {
   section: 'changes',
   load: (api, { params }) => api.changes(params),
   title: () => L('Changes', 'Änderungen'),
@@ -144,7 +143,7 @@ export const changesPage: PageModule<Received<Changes>> = {
   lists: { events: moreEvents },
 };
 
-function changes(v: Vocabulary, { data, meta }: Received<Changes>, { params: { kind, topic, month } }: At): Html {
+function changes(v: Vocabulary, { data, meta }: Answer<Changes>, { params: { kind, topic, month } }: At): Html {
   const { months, options } = data;
   const { total, limit, items } = data.events;
   type Month = Changes['months'][number];
