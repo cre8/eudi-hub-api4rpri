@@ -1,6 +1,6 @@
 // While a new version starts, the page can still come from the old one and its script or stylesheet
-// no longer be there, which would leave the page blank. Reload a few times until the new one answers.
-// This file has no hash in its name, so it is there during a deploy, and it is not inline, as the CSP forbids that.
+// no longer be there, which would leave the page blank. Reload when the new one answers, a few times at most.
+// This file has no hash in its name, so both versions have it, and it is not inline, as the CSP forbids that.
 (function () {
   var KEY = 'reload-attempts';
   var DELAYS = [2000, 5000, 10000, 20000];
@@ -45,12 +45,22 @@
       };
       document.addEventListener('DOMContentLoaded', wait);
       if (document.readyState !== 'loading') wait();
-      setTimeout(function () {
-        location.reload();
-      }, delay);
+      setTimeout(reloadWhenBack, delay, Date.now() + 60000);
     },
     true,
   );
+
+  // Until then the proxy has only an error page, and nothing on that would reload it again.
+  function reloadWhenBack(end) {
+    function again() {
+      if (Date.now() < end) setTimeout(reloadWhenBack, 2000, end);
+      else giveUp();
+    }
+    fetch(location.pathname, { cache: 'no-store' }).then(function (res) {
+      if (res.ok) location.reload();
+      else again();
+    }, again);
+  }
 
   function giveUp() {
     say('This page could not be loaded. Please reload it in a few minutes.', 'Die Seite konnte nicht geladen werden. Bitte laden Sie sie in ein paar Minuten neu.');

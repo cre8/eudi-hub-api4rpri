@@ -35,7 +35,7 @@ others are asked for again every time. The security headers are in `src/monitor/
 On the host name of the site there are the resources of the contract under `/api` and nothing else of the service.
 
 While a new version starts, only the proxy answers for some seconds. The API client then tries again up to three times,
-and once more when there is no answer at all, and `public/reload.js` does the same for the script and the stylesheet. When the server is down, so is the site.
+and once more when there is no answer at all, and `public/reload.js` reloads a page whose script or stylesheet did not arrive. When the server is down, so is the site.
 
 The page says so when the register data is more than a day old.
 
