@@ -3,6 +3,7 @@ import { MailModule, SmtpTransport } from '@nestjs/mail';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerModule } from '@nestjs/throttler';
 import type { NotificationsConfig } from '../config';
+import { CloudflareTransport } from './cloudflare.transport';
 import { DeliveryService } from './delivery.service';
 import { ConfirmationMail, NotificationMail } from './mails';
 import { NOTIFICATIONS_CONFIG, SubscriptionStore } from './subscription.store';
@@ -20,7 +21,7 @@ export class NotificationsModule {
         ScheduleModule.forRoot(),
         // Requests per client address and minute; creating has its own limit.
         ThrottlerModule.forRoot([{ ttl: 60_000, limit: 60 }]),
-        ...(cfg.mail ? [MailModule.forRoot({ transport: new SmtpTransport({ url: cfg.mail.smtpUrl, pool: true }), from: cfg.mail.from })] : []),
+        ...(cfg.mail ? [MailModule.forRoot({ transport: 'cloudflare' in cfg.mail.by ? new CloudflareTransport(cfg.mail.by.cloudflare) : new SmtpTransport({ url: cfg.mail.by.smtpUrl, pool: true }), from: cfg.mail.from })] : []),
       ],
       controllers: [SubscriptionsController],
       providers: [
