@@ -55,6 +55,12 @@ which act only when the button is pressed, and `#/webhook` checks or deletes a w
 
 The addresses of the feed and the CSV download come with the vocabulary.
 
+### Privacy notice
+
+`src/pages/privacy.ts` is the privacy notice (`#/privacy`) in both languages. It describes what the service does with personal
+data, so a change in `../src/notify` or a new request to another host may need a change there. Name, address, providers and
+retention periods are settings of the service ([main README](../README.md#privacy-notice)); without them there is no notice and no link to it.
+
 ### Old snapshots
 
 `data/snapshots` holds the register as the monitor crawled it itself from 2026-12-20 to 2026-12-24. It is an archive:

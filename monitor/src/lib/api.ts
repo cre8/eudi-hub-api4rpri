@@ -12,6 +12,7 @@ import type {
   OverviewStats,
   Page,
   Party,
+  PrivacyNotice,
   Quality,
   SearchFilters,
   SearchHit,
@@ -269,5 +270,7 @@ export class Api {
   quality = () => this.read<Quality>('quality');
   /** What notifications are offered; null while they are turned off. */
   offer = () => orNull(get(`${ROOT}subscriptions`, this.fresh, request) as Promise<Offer>);
+  /** What the operator says in the privacy notice. 404 when there is none on this site. */
+  privacy = () => get(`${ROOT}privacy`, this.fresh, request) as Promise<PrivacyNotice>;
   findings = (rule: string, { offset, limit }: Slice = {}) => this.read<Page<Finding>>('quality/findings', { rule, offset, limit });
 }

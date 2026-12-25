@@ -6,7 +6,7 @@ import { type Body, gzipOf } from '../common/body';
 import { isoMs, sha256Hex } from '../common/util';
 import { APP_CONFIG, AppConfig } from '../config';
 import { EventLogService, LOG_APPENDED } from '../log/event-log.service';
-import { feedUrl, searchCsvUrl, subscribePage } from '../monitor/links';
+import { feedUrl, privacyNoticeUrl, searchCsvUrl, subscribePage } from '../monitor/links';
 import { deriveRegister } from '../register/derive';
 import { RegisterService } from '../register/register.service';
 import { SyncService } from '../sync/sync.service';
@@ -114,6 +114,7 @@ export class AnalysisService implements OnApplicationBootstrap {
       requestsFeed: feedUrl(cfg),
       subscribe: cfg.notifications ? subscribePage(cfg) : null,
       searchCsv: searchCsvUrl(cfg),
+      privacy: privacyNoticeUrl(cfg),
     };
   }
 

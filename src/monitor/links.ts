@@ -29,6 +29,10 @@ export const wrpPage = (cfg: AppConfig, wrpId: string, sourceId?: string): strin
 /** The form to subscribe; takes `identifier` and `type` (repeatable) as parameters. */
 export const subscribePage = (cfg: AppConfig): string => (cfg.monitor ? `${cfg.monitor.baseUrl}/#/notify` : `${cfg.publicBaseUrl}/ui#/subscribe`);
 
+/** The page of the monitor, or the notice that the operator has somewhere else. */
+export const privacyNoticeUrl = (cfg: AppConfig): string | null =>
+  cfg.monitor?.privacy ? `${cfg.monitor.baseUrl}/#/privacy` : (cfg.notifications?.privacyNoticeUrl ?? null);
+
 /** The pages that the links in mails lead to. */
 export const mailLinkPage = (cfg: AppConfig, purpose: 'confirm' | 'unsubscribe', id: string, token: string): string =>
   cfg.monitor ? `${cfg.monitor.baseUrl}/#/${purpose}/${id}?token=${encodeURIComponent(token)}` : `${cfg.publicBaseUrl}/ui#/${purpose}/${id}/${token}`;

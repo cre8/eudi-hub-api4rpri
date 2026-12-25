@@ -607,7 +607,7 @@ try {
   check('new kinds of events on request', (await live.data('/x/stats/overview?extended=true')).totalEvents === o.totalEvents + N + N / 3 + 1 && (await live.data('/x/changes?extended=true')).options.topics.includes('request') && !(await live.data('/x/changes?extended=1')).options.topics.includes('request'));
   same('the changes of one party', (await live.data('/x/changes?party=id-1&extended=true')).events.items.filter((e) => e.kind === 'credential-requested').map((e) => [e.family, e.party.id]), [['pid', 'id-1']]);
   const links = (await live.data('/x/vocabulary')).links;
-  same('links for people', links, { requestsFeed: `${live.base}/x/attestation-requests.atom`, subscribe: null, searchCsv: `${live.base}/x/search.csv` });
+  same('links for people', links, { requestsFeed: `${live.base}/x/attestation-requests.atom`, subscribe: null, searchCsv: `${live.base}/x/search.csv`, privacy: null });
   check('... that work with the identifier of a party', p1.wrpId === 'DP:DE-du-1' && (await fetch(`${links.requestsFeed}?identifier=${E(p1.wrpId)}`)).status === 200);
   const health = await fetch(`${live.base}/health`);
   check('healthy after a sync', health.status === 200 && (await health.json()).status === 'ok');

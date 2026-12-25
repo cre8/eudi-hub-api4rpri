@@ -14,7 +14,7 @@ after(() => (stored ? Object.defineProperty(globalThis, 'localStorage', stored) 
 const M = 'https://mirror.example';
 const vocabulary = (subscribe: string | null = null) =>
   new Vocabulary({
-    links: { requestsFeed: `${M}/feed.atom`, subscribe, searchCsv: `${M}/search.csv` },
+    links: { requestsFeed: `${M}/feed.atom`, subscribe, searchCsv: `${M}/search.csv`, privacy: null },
     families: [{ id: 'pid', label: { en: 'PID', de: 'PID' }, types: ['urn:pid'] }],
     fields: [], fieldNames: {}, categories: [], qualityRules: [], claimAliases: {},
   });
