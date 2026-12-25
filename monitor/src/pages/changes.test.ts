@@ -47,7 +47,7 @@ test('subscribing is offered only while the service does; the feed always', () =
   assert.ok(!off.includes('Notify me'));
   assert.match(off, /href="https:\/\/mirror\.example\/feed\.atom\?identifier=DP%3ADE-1"/);
   const on = String(notifyLinks(vocabulary('https://monitor.example/#/notify'), 'Notify me', { party: { id: 'p1', wrpId: 'DP:DE-1' }, types: ['urn:a', 'b&c'] }));
-  assert.match(on, /href="#\/notify\?party=p1&amp;type=urn%3Aa&amp;type=b%26c"/);
+  assert.match(on, /href="#\/notify\?party=p1&amp;identifier=DP%3ADE-1&amp;type=urn%3Aa&amp;type=b%26c"/);
   assert.match(on, /feed\.atom\?identifier=DP%3ADE-1&amp;credentialMeta=urn%3Aa&amp;credentialMeta=b%26c"/);
   assert.match(String(notifyLinks(vocabulary(), '')), /href="https:\/\/mirror\.example\/feed\.atom"/);
 });

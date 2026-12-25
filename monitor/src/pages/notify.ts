@@ -2,15 +2,16 @@ import { type Offer, type Subscribed, type Subscription, type SubscriptionFilter
 import type { CredentialsStats, Party } from '../lib/contract.ts';
 import { type Choice, chosenOf, filterOf } from '../lib/notify.ts';
 import type { Vocabulary } from '../lib/vocabulary.ts';
-import { type Html, L, dateTime, extLink, fmt, html, route } from '../ui/dom.ts';
+import { type Html, L, dateTime, extLink, html, plural, route } from '../ui/dom.ts';
 import { errorText } from '../ui/error.ts';
-import { MAX_TYPES, pageHeader, requestsFeedHref } from '../ui/parts.ts';
+import { MAX_TYPES, formatLabel, pageHeader, requestsFeedHref } from '../ui/parts.ts';
 import type { PageModule } from './page.ts';
 
 /** What to say instead of an error of the service that visitors can do something about. */
 type Problem = 'nothing-chosen' | 'too-many-types' | { error: unknown };
 
-function problemText(problem: Problem, notThere?: string): string {
+/** `subscribing` has a limit of its own per hour; the others have one per minute. */
+function problemText(problem: Problem, { notThere, subscribing }: { notThere?: string; subscribing?: boolean }): string {
   if (problem === 'nothing-chosen') return L('Please choose an organisation or at least one credential.', 'Bitte wählen Sie eine Organisation oder mindestens einen Nachweis.');
   if (problem === 'too-many-types') {
     return L(
@@ -20,9 +21,15 @@ function problemText(problem: Problem, notThere?: string): string {
   }
   const { error } = problem;
   const status = error instanceof ApiError ? error.status : undefined;
-  // 405: notifications have been turned off since.
-  if ((status === 404 || status === 405) && notThere) return notThere;
-  if (status === 429) return L('Too many attempts. Please try again in an hour.', 'Zu viele Versuche. Bitte versuchen Sie es in einer Stunde noch einmal.');
+  if (status === 404 && notThere) return notThere;
+  if (status === 405) {
+    return L('Notifications are turned off at the moment. Nothing was changed. Please try again later.', 'Die Benachrichtigungen sind zurzeit abgeschaltet. Es wurde nichts geändert. Bitte versuchen Sie es später noch einmal.');
+  }
+  if (status === 429) {
+    return subscribing
+      ? L('Too many attempts. Please try again in an hour.', 'Zu viele Versuche. Bitte versuchen Sie es in einer Stunde noch einmal.')
+      : L('Too many attempts. Please try again in a minute.', 'Zu viele Versuche. Bitte versuchen Sie es in einer Minute noch einmal.');
+  }
   if (status === 503) return L('No more subscriptions are accepted at the moment.', 'Zurzeit werden keine weiteren Abonnements angenommen.');
   if (status === 400 || status === 422) {
     const { message } = error as ApiError;
@@ -32,8 +39,8 @@ function problemText(problem: Problem, notThere?: string): string {
 }
 
 /** Gets the focus when it appears, so that it is read aloud. */
-const problemNote = (problem: Problem | undefined, notThere?: string): Html | '' =>
-  problem ? html`<p class="problem" role="alert" tabindex="-1" data-problem>${problemText(problem, notThere)}</p>` : '';
+const problemNote = (problem: Problem | undefined, context: { notThere?: string; subscribing?: boolean }): Html | '' =>
+  problem ? html`<p class="problem" role="alert" tabindex="-1" data-problem>${problemText(problem, context)}</p>` : '';
 
 /* ---------- subscribing ---------- */
 
@@ -43,12 +50,12 @@ interface Notify {
   choices: (Choice & { requestedBy: number })[];
   /** The party the visitor comes from. */
   party: Pick<Party, 'wrpId' | 'name'> | null;
-  draft: { identifier: string; ids: string[]; others: string; channel: 'email' | 'webhook'; email: string; url: string };
+  draft: { identifier: string; ids: string[]; others: string; othersOpen: boolean; channel: 'email' | 'webhook'; email: string; url: string };
   problem?: Problem | undefined;
   done?: Subscribed;
 }
 
-/** Parameters: `party` (the id of its page) or `identifier`, and `type` (repeatable) with technical names of credentials. */
+/** Parameters: `party` (the id of its page), `identifier`, and `type` (repeatable) with technical names of credentials. */
 export const notifyPage: PageModule<Notify> = {
   section: 'notify',
   async load(api, { params, query }) {
@@ -56,11 +63,13 @@ export const notifyPage: PageModule<Notify> = {
     const offer = names.links.subscribe ? await api.offer() : null;
     const typesOf = new Map(names.families.map((f) => [f.id, f.types]));
     const choices = stats.families.map((f: CredentialsStats['families'][number]) => ({ id: f.id, types: typesOf.get(f.id) ?? [], requestedBy: f.requestedBy })).filter((c) => c.types.length);
+    const chosen = chosenOf(query.getAll('type'), choices);
     return {
       offer, choices, party: party?.data ?? null,
       draft: {
+        // A party that has left the register has no page, but may come back.
         identifier: party?.data.wrpId ?? params.identifier ?? '',
-        ...chosenOf(query.getAll('type'), choices),
+        ...chosen, othersOpen: !!chosen.others,
         channel: offer?.channels.includes('email') ? 'email' : 'webhook', email: '', url: '',
       },
     };
@@ -73,7 +82,7 @@ export const notifyPage: PageModule<Notify> = {
       const text = (name: string) => String(f.get(name) ?? '');
       const channel = f.get('channel') === 'webhook' || !data.offer?.channels.includes('email') ? 'webhook' : 'email';
       // The field of the other channel is turned off and not in the form's data: what it holds stays.
-      data.draft = { identifier: text('identifier'), ids: f.getAll('credential').map(String), others: text('others'), channel, email: String(f.get('email') ?? data.draft.email), url: String(f.get('url') ?? data.draft.url) };
+      data.draft = { identifier: text('identifier'), ids: f.getAll('credential').map(String), others: text('others'), othersOpen: !!form.querySelector('details')?.open, channel, email: String(f.get('email') ?? data.draft.email), url: String(f.get('url') ?? data.draft.url) };
       for (const part of form.querySelectorAll<HTMLFieldSetElement>('fieldset[data-channel]')) part.hidden = part.disabled = part.dataset.channel !== channel;
     },
     async send(data, form) {
@@ -86,14 +95,13 @@ export const notifyPage: PageModule<Notify> = {
       if (data.problem) return;
       try {
         data.done = await subscriptions.create({ channel: draft.channel, ...(draft.channel === 'email' ? { email: draft.email.trim() } : { url: draft.url.trim() }), filter });
+        if (data.done.token) return { once: true };
       } catch (error) {
         data.problem = { error };
       }
     },
   },
 };
-
-const typeCount = (n: number): string => L(`${fmt(n)} technical names`, `${fmt(n)} technische Namen`);
 
 function notify(v: Vocabulary, data: Notify): Html {
   const { offer, choices, party, draft, problem } = data;
@@ -133,59 +141,60 @@ function form(v: Vocabulary, offer: Offer, choices: Notify['choices'], party: No
   const checked = (on: boolean) => (on ? html` checked` : '');
   const radio = (value: string, label: string) => html`<label class="choice"><input type="radio" name="channel" value="${value}"${checked(draft.channel === value)}><span>${label}</span></label>`;
   return html`<form class="send-form" data-send>
-    <label class="field"><span>${L('Organisation (optional)', 'Organisation (freiwillig)')}</span>
+    <div class="field"><label for="notify-identifier">${L('Organisation (optional)', 'Organisation (freiwillig)')}</label>
       <input type="text" name="identifier" id="notify-identifier" value="${draft.identifier}" maxlength="500" autocomplete="off" spellcheck="false" aria-describedby="identifier-hint">
       <span class="hint" id="identifier-hint">${party && draft.identifier === party.wrpId ? html`<strong>${party.name}</strong>. ` : ''}${L(
         'Identifier or trade-register number of the organisation. The easiest way: choose “Notify me” on its page.',
         'Kennung oder Handelsregisternummer der Organisation. Am einfachsten: Wählen Sie „Benachrichtigen“ auf ihrer Seite.',
-      )}</span></label>
+      )}</span></div>
     <fieldset>
       <legend>${L('Credentials (optional, any of these)', 'Nachweise (freiwillig, einer davon genügt)')}</legend>
       <div class="choices">${choices.map(
         (c) => html`<label class="choice"><input type="checkbox" name="credential" value="${c.id}"${checked(draft.ids.includes(c.id))}>
-          <span>${v.familyLabel(c.id)} <span class="hint">${L(`${fmt(c.requestedBy)} ask for it`, `${fmt(c.requestedBy)} fragen ihn an`)}</span></span></label>`,
+          <span>${v.familyLabel(c.id)} <span class="hint">${L(plural(c.requestedBy, 'asks for it', 'ask for it'), plural(c.requestedBy, 'fragt ihn an', 'fragen ihn an'))}</span></span></label>`,
       )}</div>
-      <details${draft.others ? html` open` : ''}><summary>${L('Another credential by its technical name', 'Ein anderer Nachweis mit seinem technischen Namen')}</summary>
-        <label class="field"><span>${L('vct or doctype, one per line', 'vct oder doctype, einer pro Zeile')}</span>
-          <textarea name="others" id="notify-others" rows="3" maxlength="10000" autocomplete="off" spellcheck="false">
+      <details${draft.othersOpen ? html` open` : ''}><summary>${L('Another credential by its technical name', 'Ein anderer Nachweis mit seinem technischen Namen')}</summary>
+        <div class="field"><label for="notify-others">${L('vct or doctype, one per line', 'vct oder doctype, einer pro Zeile')}</label>
+          <textarea name="others" id="notify-others" rows="3" maxlength="10000" autocomplete="off" spellcheck="false" aria-describedby="others-hint">
 ${draft.others}</textarea>
-          <span class="hint">${L('It has to match exactly, and need not be in the register yet.', 'Er muss genau übereinstimmen und noch nicht im Register stehen.')}</span></label>
+          <span class="hint" id="others-hint">${L('It has to match exactly, but need not be in the register yet.', 'Er muss genau übereinstimmen, braucht aber noch nicht im Register zu stehen.')}</span></div>
       </details>
     </fieldset>
     ${both ? html`<fieldset class="row"><legend>${L('Send it by', 'Senden per')}</legend>${radio('email', L('Email', 'E-Mail'))}${radio('webhook', 'Webhook')}</fieldset>` : ''}
     ${offer.channels.includes('email')
-      ? html`<fieldset data-channel="email"${off('email')}><label class="field"><span>${L('Email address', 'E-Mail-Adresse')}</span>
+      ? html`<fieldset data-channel="email"${off('email')}><div class="field"><label for="notify-email">${L('Email address', 'E-Mail-Adresse')}</label>
           <input type="email" name="email" id="notify-email" value="${draft.email}" maxlength="254" autocomplete="email" required aria-describedby="email-hint">
-          <span class="hint" id="email-hint">${L('You first get an email with a link to confirm. The emails are in English.', 'Sie bekommen zuerst eine E-Mail mit einem Link zum Bestätigen. Die E-Mails sind auf Englisch.')}</span></label></fieldset>`
+          <span class="hint" id="email-hint">${L('You first get an email with a link to confirm. The emails are in English.', 'Sie bekommen zuerst eine E-Mail mit einem Link zum Bestätigen. Die E-Mails sind auf Englisch.')}</span></div></fieldset>`
       : ''}
-    <fieldset data-channel="webhook"${off('webhook')}><label class="field"><span>${L('Address of your webhook', 'Adresse Ihres Webhooks')}</span>
+    <fieldset data-channel="webhook"${off('webhook')}><div class="field"><label for="notify-url">${L('Address of your webhook', 'Adresse Ihres Webhooks')}</label>
       <input type="url" name="url" id="notify-url" value="${draft.url}" maxlength="2000" autocomplete="off" placeholder="https://" pattern="https://.*" required aria-describedby="url-hint">
       <span class="hint" id="url-hint">${L(
         'For software: it receives the news as JSON. It first gets a message with a “challenge” and has to return that value.',
         'Für Software: Er erhält die Neuigkeiten als JSON. Zuerst bekommt er eine Nachricht mit einer „challenge“ und muss diesen Wert zurückgeben.',
-      )}</span></label></fieldset>
+      )}</span></div></fieldset>
     ${offer.privacy_notice_url ? html`<p class="hint">${L('What happens with your data:', 'Was mit Ihren Daten geschieht:')} ${extLink(offer.privacy_notice_url, L('privacy notice', 'Datenschutzhinweise'))}</p>` : ''}
-    ${problemNote(problem)}
+    ${problemNote(problem, { subscribing: true })}
     <p><button type="submit" class="button button-main">${L('Subscribe', 'Abonnieren')}</button></p>
   </form>`;
 }
 
 /** "Common Codes GmbH: PID, urn:x", for people. */
-function aboutText(v: Vocabulary, { identifier, credentialMeta = [] }: SubscriptionFilter, choices: readonly Choice[], party: Notify['party']): string {
+function aboutText(v: Vocabulary, { identifier, credentialMeta = [], credentialFormat }: SubscriptionFilter, choices: readonly Choice[], party: Notify['party']): string {
   const { ids, others } = chosenOf(credentialMeta, choices);
   const what = [...ids.map((id) => v.familyLabel(id)), ...others.split('\n').filter(Boolean)].join(', ');
   const who = identifier && identifier === party?.wrpId ? party.name : identifier;
-  return [who, what].filter(Boolean).join(': ');
+  const about = [who, what].filter(Boolean).join(': ');
+  return credentialFormat ? L(`${about} (only as ${formatLabel(credentialFormat)})`, `${about} (nur als ${formatLabel(credentialFormat)})`) : about;
 }
 
-const againButton = () => html`<p class="actions"><button type="button" class="button" data-retry>${L('Subscribe to something else', 'Etwas anderes abonnieren')}</button></p>`;
+const againButton = () => html`<p class="actions"><a class="button" href="${route('notify')}" data-again>${L('Subscribe to something else', 'Etwas anderes abonnieren')}</a></p>`;
 
 function subscribed(v: Vocabulary, { choices, party }: Notify, done: Subscribed): Html {
   const about = html`<dl class="facts">
     <dt>${L('About', 'Worüber')}</dt><dd>${aboutText(v, done.filter, choices, party)}</dd>
     <dt>${L('Applies today to', 'Trifft heute zu auf')}</dt><dd>${
       done.wrp_count
-        ? L(`${fmt(done.wrp_count)} organisations`, `${fmt(done.wrp_count)} Organisationen`)
+        ? L(plural(done.wrp_count, 'organisation', 'organisations'), plural(done.wrp_count, 'Organisation', 'Organisationen'))
         : L('no organisation. If you did not expect that, check for typing errors.', 'keine Organisation. Falls Sie das nicht erwartet haben, prüfen Sie die Eingabe auf Tippfehler.')
     }</dd></dl>`;
   return done.token
@@ -210,20 +219,23 @@ interface MailLink {
   id: string;
   token: string;
   done: boolean;
+  choices: Choice[];
+  /** What was confirmed. */
+  filter?: SubscriptionFilter;
   problem?: Problem | undefined;
 }
 
 /** Only the button acts, because mail scanners open links. */
 const mailLinkPage = (purpose: 'confirm' | 'unsubscribe', texts: (done: boolean) => { title: string; lead: string; button: string; notThere: string }): PageModule<MailLink> => ({
   section: 'notify',
-  load: async (_api, { id, params }) => ({ id, token: params.token ?? '', done: params.done === '1' }),
+  load: async (api, { id, params }) => ({ id, token: params.token ?? '', done: params.done === '1', choices: (await api.vocabulary()).data.families }),
   title: (_v, { done }) => texts(done).title,
-  render: (_v, { done, problem }) => {
+  render: (v, { done, choices, filter, problem }) => {
     const { title, lead, button, notThere } = texts(done);
     return html`${pageHeader(title, lead)}${
       done
-        ? html`<p><a href="${route('notify')}">${L('To the notifications', 'Zu den Benachrichtigungen')}</a></p>`
-        : html`<form class="send-form" data-send>${problemNote(problem, notThere)}<p><button type="submit" class="button button-main">${button}</button></p></form>`
+        ? html`${filter ? html`<dl class="facts"><dt>${L('About', 'Worüber')}</dt><dd>${aboutText(v, filter, choices, null)}</dd></dl>` : ''}<p><a href="${route('notify')}">${L('To the notifications', 'Zu den Benachrichtigungen')}</a></p>`
+        : html`<form class="send-form" data-send>${problemNote(problem, { notThere })}<p><button type="submit" class="button button-main">${button}</button></p></form>`
     }`;
   },
   form: {
@@ -231,10 +243,11 @@ const mailLinkPage = (purpose: 'confirm' | 'unsubscribe', texts: (done: boolean)
     async send(data) {
       data.problem = undefined;
       try {
-        await subscriptions[purpose](data.id, data.token);
+        const confirmed = await subscriptions[purpose](data.id, data.token);
+        if (confirmed) data.filter = confirmed.filter;
         data.done = true;
         // The token need not stay in the address.
-        history.replaceState(null, '', route(purpose, { done: '1' }));
+        return { address: route(purpose, { done: '1' }) };
       } catch (error) {
         data.problem = { error };
       }
@@ -280,15 +293,15 @@ export const webhookPage: PageModule<Webhook> = {
       L('Check or delete a webhook', 'Webhook prüfen oder löschen'),
       L('With the two values you got when you created it.', 'Mit den beiden Werten, die Sie beim Anlegen bekommen haben.'),
     )}
-    ${removed ? html`<p role="status"><strong>${L('The webhook is deleted.', 'Der Webhook ist gelöscht.')}</strong></p>` : ''}
+    ${removed ? html`<p tabindex="-1" data-result><strong>${L('The webhook is deleted.', 'Der Webhook ist gelöscht.')}</strong></p>` : ''}
     <form class="send-form" data-send>
       <label class="field"><span>ID</span><input type="text" name="id" id="webhook-id" value="${id}" maxlength="100" autocomplete="off" spellcheck="false" required></label>
       <label class="field"><span>Token</span><input type="text" name="token" id="webhook-token" value="${token}" maxlength="200" autocomplete="off" spellcheck="false" required></label>
-      ${problemNote(problem, L('There is no such webhook, or the token does not belong to it.', 'Diesen Webhook gibt es nicht, oder das Token gehört nicht dazu.'))}
+      ${problemNote(problem, { notThere: L('There is no such webhook, or the token does not belong to it.', 'Diesen Webhook gibt es nicht, oder das Token gehört nicht dazu.') })}
       <p class="actions"><button type="submit" class="button button-main" value="read">${L('Check', 'Prüfen')}</button><button type="submit" class="button" value="remove">${L('Delete', 'Löschen')}</button></p>
     </form>
     ${found
-      ? html`<section class="card"><h2>${L('This webhook', 'Dieser Webhook')}</h2><dl class="facts">
+      ? html`<section class="card"><h2 tabindex="-1" data-result>${L('This webhook', 'Dieser Webhook')}</h2><dl class="facts">
           <dt>Status</dt><dd>${{ active: L('active', 'aktiv'), paused: L('paused, because it did not answer for a week', 'angehalten, weil er eine Woche lang nicht geantwortet hat'), pending: L('not confirmed', 'nicht bestätigt') }[found.state] ?? found.state}</dd>
           <dt>${L('About', 'Worüber')}</dt><dd>${aboutText(v, found.filter, choices, null)}</dd>
           <dt>${L('Created', 'Angelegt')}</dt><dd>${dateTime(found.created_at)}</dd>

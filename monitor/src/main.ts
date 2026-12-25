@@ -5,7 +5,7 @@ import { Api } from './lib/api.ts';
 import type { Answer, Meta } from './lib/contract.ts';
 import { Vocabulary } from './lib/vocabulary.ts';
 import { pageOf } from './pages/index.ts';
-import type { At } from './pages/page.ts';
+import type { At, Sent } from './pages/page.ts';
 import { installTooltip } from './ui/charts.ts';
 import { errorNote, errorPage, errorTitle } from './ui/error.ts';
 import { addressChanged, installForms, placeContent } from './ui/forms.ts';
@@ -44,7 +44,7 @@ interface View {
   /** What "Show more" has added since, in that order. */
   brought?: Brought[];
   /** The page's form, if it sends something. */
-  form?: { keep(form: HTMLFormElement): void; send(form: HTMLFormElement, button: string): Promise<void> } | undefined;
+  form?: { keep(form: HTMLFormElement): void; send(form: HTMLFormElement, button: string): Promise<Sent | void> } | undefined;
   /** It is on its way: another click sends nothing. */
   sending?: boolean;
   title(): string;
@@ -218,17 +218,25 @@ async function navigate(moved = false): Promise<void> {
 async function sendForm(form: HTMLFormElement, button: HTMLButtonElement | null): Promise<void> {
   const shown = view;
   if (!shown?.form || shown.sending) return;
+  const address = location.hash;
   shown.sending = true;
   button?.setAttribute('aria-disabled', 'true');
+  let sent: Sent | void;
   try {
-    await shown.form.send(form, button?.value ?? '');
+    sent = await shown.form.send(form, button?.value ?? '');
   } finally {
     shown.sending = false;
   }
-  if (view !== shown) return;
+  if (view !== shown || location.hash !== address) {
+    if (!sent?.once) return;
+    latest++; // drops the page that may be on its way
+    history.pushState(null, '', address);
+    lastPath = address.split('?')[0] ?? '';
+  }
+  if (sent?.address) history.replaceState(null, '', sent.address);
   show(shown, true);
-  const problem = main.querySelector<HTMLElement>('[data-problem]');
-  if (problem) problem.focus();
+  const result = main.querySelector<HTMLElement>('[data-problem], [data-result]');
+  if (result) result.focus();
   else {
     window.scrollTo(0, 0);
     main.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true });
@@ -259,6 +267,8 @@ function start(): void {
       setPreferredLang(l);
       const loading = main.hasAttribute('aria-busy');
       const retry = resultsMissing;
+      const form = main.querySelector<HTMLFormElement>('form[data-send]');
+      if (form) view?.form?.keep(form);
       if (view) show(view, true);
       else renderChrome(pageOf(parseHash().section).section);
       if (loading) main.setAttribute('aria-busy', 'true');
@@ -274,6 +284,14 @@ function start(): void {
       document.querySelector(anchor.getAttribute('href')!)?.scrollIntoView({ behavior: 'smooth' });
     }
     if (target.closest('[data-retry]')) void navigate();
+    const again = target.closest<HTMLAnchorElement>('a[data-again]');
+    if (again) {
+      // Also from the same address, and as a page of its own: at its top, with the focus on its heading.
+      e.preventDefault();
+      lastPath = '';
+      if (location.hash === again.hash) void navigate();
+      else location.hash = again.hash;
+    }
     const more = target.closest<HTMLButtonElement>('button[data-more]');
     const shown = view;
     if (more && shown?.v && shown.lists) {

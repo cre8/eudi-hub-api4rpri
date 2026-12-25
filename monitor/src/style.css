@@ -100,6 +100,7 @@ a {
 a:focus-visible,
 button:focus-visible,
 select:focus-visible,
+textarea:focus-visible,
 input:focus-visible,
 summary:focus-visible,
 [tabindex]:focus-visible {
@@ -1570,6 +1571,7 @@ a.button {
 }
 
 .send-form legend,
+.field > label,
 .field > span:first-child {
   padding: 0;
   font-weight: 500;

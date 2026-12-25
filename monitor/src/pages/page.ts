@@ -30,9 +30,16 @@ export interface PageModule<D> {
    * are kept in the page's data, so that a language switch draws them again.
    */
   form?: {
-    /** After every input. */
+    /** After every input, and before the page is drawn again. */
     keep(data: D, form: HTMLFormElement): void;
     /** The page is drawn again when it is done. `button`: the value of the one that was pressed. */
-    send(data: D, form: HTMLFormElement, button: string): Promise<void>;
+    send(data: D, form: HTMLFormElement, button: string): Promise<Sent | void>;
   };
+}
+
+export interface Sent {
+  /** The page now has this address. */
+  address?: string;
+  /** What came of it is shown only once: visitors who have gone on in the meantime are brought back to it. */
+  once?: boolean;
 }

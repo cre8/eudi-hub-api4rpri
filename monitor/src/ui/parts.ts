@@ -122,7 +122,7 @@ export function requestsFeedHref(v: Vocabulary, { party, identifier = party?.wrp
 /** Ways to hear about new requests for credentials: the page to subscribe, while that is offered, and the feed. */
 export function notifyLinks(v: Vocabulary, label: string, about: About = {}): Html {
   return html`<p class="actions">${
-    v.links.subscribe ? html`<a class="button" href="#/notify${paramsOf([...(about.party ? [['party', about.party.id]] : []), ...typeParams('type', about.types)])}">${label}</a> ` : ''
+    v.links.subscribe ? html`<a class="button" href="#/notify${paramsOf([...(about.party ? [['party', about.party.id], ['identifier', about.party.wrpId]] : []), ...typeParams('type', about.types)])}">${label}</a> ` : ''
   }<a href="${requestsFeedHref(v, about)}" type="application/atom+xml">${L('Feed of new requests (Atom)', 'Feed neuer Anfragen (Atom)')}</a></p>`;
 }
 

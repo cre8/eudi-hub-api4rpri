@@ -145,6 +145,8 @@ export interface SubscriptionFilter {
   identifier?: string;
   /** Technical names of credentials; one of them has to match. */
   credentialMeta?: string[];
+  /** Only in subscriptions that were not made on this site. */
+  credentialFormat?: string;
 }
 
 export interface Offer {
