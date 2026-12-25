@@ -12,6 +12,9 @@ ContainerName=eudi-hub-api4rpri
 Image=ghcr.io/cre8/eudi-hub-api4rpri:latest
 # podman auto-update (podman-auto-update.timer) pulls a newer :latest and restarts the service
 AutoUpdate=registry
+# The EUDI Hub Monitor (monitor/ in the repository) on a host name of its own. Without this line and the
+# labels of the router api4rpri-monitor the service has no site.
+Environment=MONITOR_URL=https://monitor.eudi-wallet.dev
 EnvironmentFile=%h/.config/containers/systemd/eudi-hub-api4rpri/eudi-hub-api4rpri.env
 Volume=eudi-hub-api4rpri.volume:/data
 # Subscriptions (personal data), only used with NOTIFICATIONS_ENABLED=true. Not part of the backup.
@@ -24,6 +27,11 @@ HealthInterval=30s
 HealthTimeout=5s
 HealthStartPeriod=20s
 HealthRetries=3
+# Traefik sends requests only to a healthy container. This check runs every two seconds until the service
+# has started; with the one above alone, a restart could take the site away for half a minute.
+HealthStartupCmd=wget -q -O /dev/null http://127.0.0.1:3000/status
+HealthStartupInterval=2s
+HealthStartupTimeout=5s
 Label=traefik.enable=true
 Label="traefik.http.routers.api4rpri.rule=Host(`registrar.eudi-wallet.dev`)"
 Label=traefik.http.routers.api4rpri.entrypoints=websecure
@@ -33,9 +41,16 @@ Label=traefik.http.routers.api4rpri.tls.certresolver=myresolver
 # tls.options: different options per router make Traefik answer 421 to browsers that reuse
 # one HTTP/2 connection for several sites on the server.
 Label=traefik.http.routers.api4rpri.middlewares=api4rpri-headers
+Label=traefik.http.routers.api4rpri.service=api4rpri
 Label=traefik.http.middlewares.api4rpri-headers.headers.stsSeconds=31536000
 Label=traefik.http.middlewares.api4rpri-headers.headers.stsIncludeSubdomains=true
 Label=traefik.http.middlewares.api4rpri-headers.headers.contentTypeNosniff=true
+Label="traefik.http.routers.api4rpri-monitor.rule=Host(`monitor.eudi-wallet.dev`)"
+Label=traefik.http.routers.api4rpri-monitor.entrypoints=websecure
+Label=traefik.http.routers.api4rpri-monitor.tls=true
+Label=traefik.http.routers.api4rpri-monitor.tls.certresolver=myresolver
+Label=traefik.http.routers.api4rpri-monitor.middlewares=api4rpri-headers
+Label=traefik.http.routers.api4rpri-monitor.service=api4rpri
 Label=traefik.http.services.api4rpri.loadbalancer.server.port=3000
 
 [Service]

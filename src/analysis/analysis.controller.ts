@@ -2,7 +2,8 @@ import { Controller, Get, Param, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { Query } from '../api/query';
 import { ApiError } from '../common/api-error';
-import { AnalysisService, Body, CHANGES_EVENTS, QUALITY_FINDINGS, gzipOf } from './analysis.service';
+import { type Body, sendBody } from '../common/body';
+import { AnalysisService, CHANGES_EVENTS, QUALITY_FINDINGS } from './analysis.service';
 import { rolesOf } from './analytics';
 import { changes, findings } from './changes';
 import type { Party, SearchFilters } from './contract';
@@ -56,22 +57,7 @@ export class AnalysisController {
   }
 
   private send(req: Request, res: Response, body: Body, type = 'application/json', headers: Record<string, string> = {}): void {
-    const gzip = req.acceptsEncodings('gzip') ? gzipOf(body) : undefined;
-    // Compressed and plain are two representations, and a strong ETag names one.
-    const etag = `"${body.hash}${gzip ? '-gzip' : ''}"`;
-    res.setHeader('Cache-Control', 'public, max-age=60');
-    res.setHeader('Vary', 'Accept-Encoding');
-    res.setHeader('ETag', etag);
-    const known = (req.header('if-none-match') ?? '').split(',').map((t) => t.trim().replace(/^W\//, ''));
-    if (known.includes(etag) || known.includes('*')) {
-      res.status(304).end();
-      return;
-    }
-    res.status(200).setHeader('Content-Type', `${type}; charset=utf-8`);
-    for (const [name, value] of Object.entries(headers)) res.setHeader(name, value);
-    if (gzip) res.setHeader('Content-Encoding', 'gzip');
-    res.setHeader('Content-Length', (gzip ?? body.bytes).length);
-    res.end(gzip ?? body.bytes);
+    sendBody(req, res, body, `${type}; charset=utf-8`, { cacheControl: 'public, max-age=60', headers });
   }
 
   @Get('vocabulary')

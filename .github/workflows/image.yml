@@ -4,9 +4,7 @@ on:
   push:
     branches: [main]
     tags: ['v*']
-    paths-ignore: ['monitor/**', '.github/workflows/monitor.yml']
   pull_request:
-    paths-ignore: ['monitor/**', '.github/workflows/monitor.yml']
   workflow_dispatch:
 
 permissions:
@@ -26,14 +24,25 @@ jobs:
         with:
           node-version: 26
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            monitor/package-lock.json
       - run: npm ci
       - run: npm run build
+      # The site in monitor/, which is part of the image
+      - run: npm ci
+        working-directory: monitor
+      - run: npm test
+        working-directory: monitor
+      - run: npm run build
+        working-directory: monitor
       - run: node test/crash.mjs
       - run: node test/sync.mjs
       - run: node test/notify.mjs
       - run: node test/subscriptions.mjs
       - run: node test/verify.mjs
       - run: node test/analysis.mjs
+      - run: node test/site.mjs
       - run: node test/e2e-local.mjs
 
       - uses: docker/setup-qemu-action@v4

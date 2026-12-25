@@ -1,5 +1,4 @@
-import type { Received } from '../lib/api.ts';
-import type { Finding, Quality } from '../lib/contract.ts';
+import type { Answer, Finding, Quality } from '../lib/contract.ts';
 import { dataTable, tableRows } from '../ui/charts.ts';
 import { type Html, L, LH, html, plural, route } from '../ui/dom.ts';
 import { type MoreList, moreButton } from '../ui/more.ts';
@@ -14,7 +13,7 @@ const findings: MoreList<Finding> = {
   items: (_v, items) => tableRows(items.map(findingRow)),
 };
 
-export const qualityPage: PageModule<Received<Quality>> = {
+export const qualityPage: PageModule<Answer<Quality>> = {
   section: 'quality',
   load: (api) => api.quality(),
   title: () => L('Data quality', 'Datenqualität'),

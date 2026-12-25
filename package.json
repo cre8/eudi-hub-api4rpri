@@ -13,6 +13,7 @@
     "test:crash": "npm run build && node test/crash.mjs",
     "test:notify": "npm run build && node test/notify.mjs",
     "test:subscriptions": "npm run build && node test/subscriptions.mjs",
+    "test:site": "npm run build && node test/site.mjs",
     "test:sync": "npm run build && node test/sync.mjs",
     "test:analysis": "npm run build && node test/analysis.mjs",
     "test:verify": "npm run build && node test/verify.mjs",

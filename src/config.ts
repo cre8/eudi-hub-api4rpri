@@ -11,6 +11,13 @@ export interface NotificationsConfig {
   privacyNoticeUrl?: string;
 }
 
+/** The EUDI Hub Monitor (monitor/), served on a host name of its own. */
+export interface MonitorConfig {
+  hostname: string;
+  /** The built site. */
+  dir: string;
+}
+
 /** Runtime configuration, read once from the environment. */
 export interface AppConfig {
   /** Port the HTTP server listens on. */
@@ -66,6 +73,8 @@ export interface AppConfig {
   trustAnchorPath?: string;
   /** Undefined: subscriptions are off, and the service is read-only. */
   notifications?: NotificationsConfig;
+  /** Undefined: the service has no site. */
+  monitor?: MonitorConfig;
 }
 
 const HUB_URL = 'https://api.eudi-hub.gov.de/transparency';
@@ -91,6 +100,15 @@ function loadNotifications(env: NodeJS.ProcessEnv, dataDir: string, maxSubscript
   return { dataDir: dir, maxSubscriptions, mail, privacyNoticeUrl };
 }
 
+function loadMonitor(env: NodeJS.ProcessEnv, publicBaseUrl: string): MonitorConfig | undefined {
+  if (!env.MONITOR_URL) return undefined;
+  const url = URL.canParse(env.MONITOR_URL) ? new URL(env.MONITOR_URL) : undefined;
+  if (!url || !/^https?:$/.test(url.protocol) || url.pathname !== '/' || url.search || url.hash) throw new Error('MONITOR_URL must be an http(s) URL without a path');
+  // The host name alone tells the site from the API.
+  if (url.hostname === new URL(publicBaseUrl).hostname) throw new Error('MONITOR_URL must have another host name than PUBLIC_BASE_URL');
+  return { hostname: url.hostname, dir: path.join(__dirname, '..', 'monitor', 'dist') };
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const port = Number(env.PORT ?? 3000);
   const mirror = env.OPERATED_FOR_REGISTRAR !== 'true';
@@ -102,9 +120,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const hubBaseUrl = trimSlash(env.HUB_BASE_URL ?? HUB_URL);
   const dataDir = path.resolve(env.DATA_DIR ?? 'data');
   const syncIntervalMs = Number(env.SYNC_INTERVAL_MS ?? 60 * 60 * 1000);
+  const publicBaseUrl = trimSlash(env.PUBLIC_BASE_URL ?? `http://localhost:${port}`);
   return {
     port,
-    publicBaseUrl: trimSlash(env.PUBLIC_BASE_URL ?? `http://localhost:${port}`),
+    publicBaseUrl,
     hubBaseUrl,
     syncIntervalMs,
     // One or two failed syncs are no alarm, whatever the interval is.
@@ -133,6 +152,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     signingChainPath: env.SIGNING_CHAIN_PATH || undefined,
     trustAnchorPath: env.TRUST_ANCHOR_PATH || undefined,
     notifications: loadNotifications(env, dataDir, int('MAX_SUBSCRIPTIONS', 1000, 1, 100_000)),
+    monitor: loadMonitor(env, publicBaseUrl),
   };
 }
 

@@ -1,4 +1,4 @@
-import { Api, type Received, type Slice } from '../lib/api.ts';
+import { Api, type Slice } from '../lib/api.ts';
 import type { Answer, Page } from '../lib/contract.ts';
 import type { Vocabulary } from '../lib/vocabulary.ts';
 import type { At } from '../pages/page.ts';
@@ -92,7 +92,7 @@ export function addEntries(button: HTMLButtonElement, { v, at, lists }: Shown, {
 export async function showMore(
   button: HTMLButtonElement,
   shown: Shown,
-  onAnswer: (answer: Received<unknown>) => void,
+  onAnswer: (answer: Answer<unknown>) => void,
   onAdded: (brought: Brought) => void,
 ): Promise<void> {
   // Not `disabled`: that would take the focus away from whoever pressed it with the keyboard.

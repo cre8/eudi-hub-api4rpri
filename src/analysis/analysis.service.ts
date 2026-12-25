@@ -1,8 +1,8 @@
 import { Inject, Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import * as fs from 'node:fs';
-import { gzipSync } from 'node:zlib';
 import { ApiError } from '../common/api-error';
+import { type Body, gzipOf } from '../common/body';
 import { isoMs, sha256Hex } from '../common/util';
 import { APP_CONFIG, AppConfig } from '../config';
 import { EventLogService, LOG_APPENDED } from '../log/event-log.service';
@@ -31,20 +31,6 @@ export const CHANGES_EVENTS = 300;
 
 /** Serialised answers kept for the current state. */
 const CACHED_ANSWERS = 200;
-/** Smaller answers are not worth compressing. */
-const GZIP_FROM = 1024;
-
-/** An answer as it is sent. */
-export interface Body {
-  bytes: Buffer;
-  hash: string;
-  gzip?: Buffer;
-}
-
-export function gzipOf(b: Body): Buffer | undefined {
-  if (b.bytes.length < GZIP_FROM) return undefined;
-  return (b.gzip ??= gzipSync(b.bytes));
-}
 
 /** Changes of the register seen before the event log began (assets/earlier-changes.json). */
 interface EarlierChanges {

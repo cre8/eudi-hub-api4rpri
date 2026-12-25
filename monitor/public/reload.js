@@ -1,5 +1,5 @@
-// Right after a deploy, some of Cloudflare's servers can answer the new page before they have its
-// new script or stylesheet, which would leave the page blank. Reload a few times until they do.
+// While a new version starts, the page can still come from the old one and its script or stylesheet
+// no longer be there, which would leave the page blank. Reload a few times until the new one answers.
 // This file has no hash in its name, so it is there during a deploy, and it is not inline, as the CSP forbids that.
 (function () {
   var KEY = 'reload-attempts';

@@ -102,13 +102,6 @@ export function dateTime(iso: string | null | undefined): string {
   });
 }
 
-/** "3 hours ago" / "vor 3 Stunden" */
-export function ago(seconds: number): string {
-  const [n, unit] =
-    seconds < 90 ? [1, 'minute' as const] : seconds < 5400 ? [seconds / 60, 'minute' as const] : seconds < 129_600 ? [seconds / 3600, 'hour' as const] : [seconds / 86_400, 'day' as const];
-  return new Intl.RelativeTimeFormat(locale()).format(-Math.round(n), unit);
-}
-
 export function shortDate(iso: string): string {
   return new Date(iso).toLocaleDateString(locale(), { day: 'numeric', month: 'short', timeZone: 'UTC' });
 }

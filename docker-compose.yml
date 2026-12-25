@@ -14,6 +14,8 @@ services:
     restart: unless-stopped
     environment:
       PUBLIC_BASE_URL: https://${DOMAIN:?set DOMAIN in .env}
+      # The EUDI Hub Monitor on a host name of its own, e.g. https://monitor.example.org (with the labels below)
+      MONITOR_URL: ${MONITOR_URL:-}
       HUB_BASE_URL: ${HUB_BASE_URL:-https://api.eudi-hub.gov.de/transparency}
       SYNC_INTERVAL_MS: ${SYNC_INTERVAL_MS:-3600000}
       HEALTH_MAX_SYNC_AGE_HOURS: ${HEALTH_MAX_SYNC_AGE_HOURS:-}
@@ -64,6 +66,15 @@ services:
       traefik.http.middlewares.api4rpri-headers.headers.stsSeconds: '31536000'
       traefik.http.middlewares.api4rpri-headers.headers.stsIncludeSubdomains: 'true'
       traefik.http.middlewares.api4rpri-headers.headers.contentTypeNosniff: 'true'
+      traefik.http.routers.api4rpri.service: api4rpri
+      # With MONITOR_URL:
+      # traefik.http.routers.api4rpri-monitor.rule: Host(`monitor.example.org`)
+      # traefik.http.routers.api4rpri-monitor.entrypoints: ${TRAEFIK_ENTRYPOINT:-websecure}
+      # traefik.http.routers.api4rpri-monitor.tls: 'true'
+      # traefik.http.routers.api4rpri-monitor.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-myresolver}
+      # traefik.http.routers.api4rpri-monitor.tls.options: ${TRAEFIK_TLS_OPTIONS:-default}
+      # traefik.http.routers.api4rpri-monitor.middlewares: api4rpri-headers
+      # traefik.http.routers.api4rpri-monitor.service: api4rpri
       traefik.http.services.api4rpri.loadbalancer.server.port: '3000'
 
 volumes:
